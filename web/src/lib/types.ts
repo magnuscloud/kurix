@@ -107,3 +107,11 @@ export interface EventInfo {
   source: string;
   lastSeen: string;
 }
+
+export interface Info {
+  name: string;
+  version: string;
+  readOnly: boolean;
+  connected: boolean;
+  connectionError?: string;
+}

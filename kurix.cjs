@@ -82,17 +82,39 @@ function needsBuild(root = ROOT, binary = BINARY) {
   return newestMtime(SOURCES.map((s) => path.join(root, s))) > bin;
 }
 
-// npm is a .cmd script on Windows and needs a shell there; go does not.
-const useShell = (cmd) => IS_WINDOWS && cmd === "npm";
+// npm is a .cmd script on Windows, which Node can only start through a
+// shell. Instead, run npm's own JavaScript entry point with this Node, so no
+// shell is involved anywhere (and Node's DEP0190 warning never appears).
+function npmCommand(execPath = process.execPath, env = process.env, exists = fs.existsSync) {
+  const candidates = [
+    env.npm_execpath,
+    path.join(path.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js"), // Windows installer layout
+    path.join(path.dirname(execPath), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"), // Unix layout
+  ];
+  for (const c of candidates) {
+    if (c && /\.c?js$/.test(c) && exists(c)) return { file: execPath, pre: [c] };
+  }
+  if (!IS_WINDOWS) return { file: "npm", pre: [] };
+  // Last resort on Windows: cmd.exe with fixed arguments only (never user input).
+  return { file: env.ComSpec || "cmd.exe", pre: ["/d", "/s", "/c", "npm"], verbatim: true };
+}
+
+function resolve(cmd, args) {
+  if (cmd !== "npm") return { file: cmd, args, verbatim: false };
+  const n = npmCommand();
+  return { file: n.file, args: [...n.pre, ...args], verbatim: !!n.verbatim };
+}
 
 function have(cmd) {
-  const r = childProcess.spawnSync(cmd, [cmd === "go" ? "version" : "--version"], { stdio: "ignore", shell: useShell(cmd) });
+  const c = resolve(cmd, [cmd === "go" ? "version" : "--version"]);
+  const r = childProcess.spawnSync(c.file, c.args, { stdio: "ignore", windowsVerbatimArguments: c.verbatim, windowsHide: true });
   return !r.error && r.status === 0;
 }
 
 function run(cmd, args, cwd, extraEnv = {}) {
-  const r = childProcess.spawnSync(cmd, args, {
-    cwd, stdio: "inherit", shell: useShell(cmd), env: { ...process.env, ...extraEnv },
+  const c = resolve(cmd, args);
+  const r = childProcess.spawnSync(c.file, c.args, {
+    cwd, stdio: "inherit", windowsVerbatimArguments: c.verbatim, env: { ...process.env, ...extraEnv },
   });
   if (r.error) throw new Error(`${cmd}: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed (exit ${r.status})`);
@@ -242,8 +264,8 @@ async function main(argv) {
       case "ui":
         return await ui(args, log, err);
       case "build":
-        ensureBuilt(log, args.includes("--force"));
-        if (!args.includes("--force") && !needsBuild()) log("bin/kurix is up to date.\n");
+        if (args.includes("--force") || needsBuild()) build(log);
+        else log("bin/kurix is up to date.\n");
         return 0;
       default: {
         // Everything else goes to the engine CLI: health, nodes, pods, ...
@@ -259,7 +281,7 @@ async function main(argv) {
   }
 }
 
-module.exports = { parseUiArgs, needsBuild, newestMtime, DEFAULT_PORT };
+module.exports = { parseUiArgs, needsBuild, newestMtime, npmCommand, DEFAULT_PORT };
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((code) => process.exit(code));

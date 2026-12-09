@@ -113,3 +113,22 @@ func TestUIFallback(t *testing.T) {
 		t.Errorf("unknown api = %d", rec.Code)
 	}
 }
+
+func TestNotConnected(t *testing.T) {
+	h := NewServer(inspect.Unavailable{Reason: errors.New("no kubeconfig")}, nil, nil).Handler()
+	rec := do(t, h, http.MethodGet, "/api/v1/health")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("code = %d, want 503", rec.Code)
+	}
+	var body map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if body["code"] != "no_cluster" {
+		t.Errorf("body = %v", body)
+	}
+	rec = do(t, h, http.MethodGet, "/api/v1/info")
+	var info map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &info)
+	if info["connected"] != false || info["connectionError"] != "no kubeconfig" {
+		t.Errorf("info = %v", info)
+	}
+}

@@ -6,7 +6,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { parseUiArgs, needsBuild, DEFAULT_PORT } = require("../kurix.cjs");
+const { parseUiArgs, needsBuild, npmCommand, DEFAULT_PORT } = require("../kurix.cjs");
 
 test("ui defaults", () => {
   assert.deepStrictEqual(parseUiArgs([]), { port: DEFAULT_PORT, browser: true, passthrough: [] });
@@ -43,4 +43,14 @@ test("needsBuild compares binary age with sources", () => {
   fs.utimesSync(src, future, future);
   assert.strictEqual(needsBuild(root, bin), true, "source changed");
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("npm runs through node without a shell", () => {
+  const winNode = path.join("C:", "Program Files", "nodejs", "node.exe");
+  const winCli = path.join(path.dirname(winNode), "node_modules", "npm", "bin", "npm-cli.js");
+  const n = npmCommand(winNode, {}, (p) => p === winCli);
+  assert.deepStrictEqual(n, { file: winNode, pre: [winCli] });
+
+  const viaEnv = npmCommand("/usr/bin/node", { npm_execpath: "/x/npm-cli.js" }, () => true);
+  assert.deepStrictEqual(viaEnv, { file: "/usr/bin/node", pre: ["/x/npm-cli.js"] });
 });

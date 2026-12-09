@@ -6,6 +6,7 @@
 package kube
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -75,5 +76,13 @@ func restConfig(opts Options) (*rest.Config, string, error) {
 			return inCluster, "in-cluster", nil
 		}
 	}
+	if clientcmd.IsEmptyConfig(err) {
+		return nil, "", ErrNoKubeconfig
+	}
 	return nil, "", fmt.Errorf("loading kubeconfig: %w", err)
 }
+
+// ErrNoKubeconfig means no kubeconfig was found and Kurix is not running
+// inside a cluster, so there is nothing to connect to.
+var ErrNoKubeconfig = errors.New("no Kubernetes cluster configured: no kubeconfig found " +
+	"(set KUBECONFIG, pass --kubeconfig or --context, or use --demo for the sample cluster)")

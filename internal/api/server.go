@@ -113,12 +113,18 @@ func (s *Server) ctx(r *http.Request) (context.Context, context.CancelFunc) {
 }
 
 func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"name":     "Kurix",
-		"version":  version.Version,
-		"commit":   version.Commit,
-		"readOnly": true,
-	})
+	body := map[string]any{
+		"name":      "Kurix",
+		"version":   version.Version,
+		"commit":    version.Commit,
+		"readOnly":  true,
+		"connected": true,
+	}
+	if u, ok := s.insp.(inspect.Unavailable); ok {
+		body["connected"] = false
+		body["connectionError"] = u.Reason.Error()
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
@@ -169,6 +175,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 func respond(w http.ResponseWriter, log *slog.Logger, fn func() (any, error)) {
 	v, err := fn()
 	if err != nil {
+		if inspect.IsNotConnected(err) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error(), "code": "no_cluster"})
+			return
+		}
 		log.Error("engine error", "err", err)
 		status := http.StatusBadGateway
 		if errors.Is(err, context.DeadlineExceeded) {

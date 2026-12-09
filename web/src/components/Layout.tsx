@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { api } from "../lib/api";
 import { useApi } from "../lib/useApi";
+import { NoCluster } from "./NoCluster";
 import { StatusBadge } from "./StatusBadge";
 
 const NAV = [
@@ -12,7 +13,9 @@ const NAV = [
 ];
 
 export function Layout() {
-  const { data } = useApi((s) => api.health(s), [], 60_000);
+  const info = useApi((s) => api.info(s), [], 15_000);
+  const connected = info.data?.connected !== false;
+  const { data } = useApi((s) => (connected ? api.health(s) : Promise.resolve(undefined)), [connected], 60_000);
   const { search } = useLocation();
   // Keep the namespace filter when moving between views.
   const ns = new URLSearchParams(search).get("ns");
@@ -44,11 +47,11 @@ export function Layout() {
       <div className="main">
         <div className="topbar">
           <span className="muted">Cluster</span>
-          <strong>{data?.context || "…"}</strong>
+          <strong>{connected ? data?.context || "…" : "Not connected"}</strong>
           {data?.version && <span className="muted">{data.version}</span>}
           {data && <StatusBadge status={data.status} />}
         </div>
-        <Outlet />
+        {connected ? <Outlet /> : <NoCluster reason={info.data?.connectionError} />}
       </div>
     </div>
   );

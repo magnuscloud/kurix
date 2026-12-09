@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/magnuscloud/kurix/internal/api"
+	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/web"
 )
 
@@ -24,13 +25,18 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-			in, err := g.inspector()
-			if err != nil {
-				return err
+			// Start even without a cluster, so the UI can explain how to
+			// connect one instead of the process exiting.
+			var engine api.Inspector
+			if in, err := g.inspector(); err != nil {
+				log.Warn("no cluster connected; the UI will show how to connect one", "err", err)
+				engine = inspect.Unavailable{Reason: err}
+			} else {
+				engine = in
 			}
 			srv := &http.Server{
 				Addr:              addr,
-				Handler:           api.NewServer(in, web.FS(), log).Handler(),
+				Handler:           api.NewServer(engine, web.FS(), log).Handler(),
 				ReadHeaderTimeout: 10 * time.Second,
 			}
 

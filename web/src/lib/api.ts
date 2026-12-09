@@ -1,5 +1,5 @@
 // Thin read-only client for the Kurix engine API.
-import type { ClusterHealth, DeploymentInfo, EventInfo, NodeInfo, PodInfo } from "./types";
+import type { ClusterHealth, DeploymentInfo, EventInfo, Info, NodeInfo, PodInfo } from "./types";
 
 const BASE = "/api/v1";
 
@@ -32,6 +32,7 @@ async function get<T>(path: string, params: Record<string, string | number | und
 }
 
 export const api = {
+  info: (signal?: AbortSignal) => get<Info>("/info", {}, signal),
   health: (signal?: AbortSignal) => get<ClusterHealth>("/health", {}, signal),
   nodes: (signal?: AbortSignal) => get<NodeInfo[]>("/nodes", {}, signal),
   pods: (namespace?: string, signal?: AbortSignal) => get<PodInfo[]>("/pods", { namespace }, signal),
