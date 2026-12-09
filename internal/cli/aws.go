@@ -56,7 +56,7 @@ discover the clusters and bastion hosts, and write kubeconfig contexts.
 Every AWS call is read-only, and nothing is written to any cluster.
 Your own ~/.aws/config and ~/.kube/config are not changed.`,
 	}
-	cmd.AddCommand(newAWSLoginCommand(), newAWSSTSCommand(), newAWSStatusCommand(), newAWSLogoutCommand(),
+	cmd.AddCommand(newAWSTokenCommand(), newAWSLoginCommand(), newAWSSTSCommand(), newAWSStatusCommand(), newAWSLogoutCommand(),
 		newAWSAccountsCommand(g), newAWSDiscoverCommand(g), newAWSClustersCommand(g), newAWSConfigureCommand(g))
 	return cmd
 }
@@ -120,6 +120,37 @@ func newAWSLoginCommand() *cobra.Command {
 	cmd.Flags().StringVar(&c.StartURL, "start-url", "", "AWS SSO start URL (remembered for next time)")
 	cmd.Flags().StringVar(&c.Region, "region", "", "region of your IAM Identity Center (remembered for next time)")
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false, "print the sign-in link instead of opening it")
+	return cmd
+}
+
+// newAWSTokenCommand is what Kurix's kubeconfig runs for EKS credentials:
+// `aws eks get-token`, cached until a minute before the token expires.
+func newAWSTokenCommand() *cobra.Command {
+	var cluster, region, awsCLI, output string
+	cmd := &cobra.Command{
+		Use:    "token",
+		Short:  "Print a (cached) EKS token for kubeconfig exec; used by Kurix's kubeconfig",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			paths, err := onboard.DefaultPaths()
+			if err != nil {
+				return err
+			}
+			out, err := onboard.EKSToken(cmd.Context(), paths, awsCLI, cluster, region, os.Environ(), nil)
+			if err != nil {
+				return err
+			}
+			_, err = cmd.OutOrStdout().Write(out)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&cluster, "cluster-name", "", "EKS cluster name")
+	cmd.Flags().StringVar(&region, "region", "", "AWS region")
+	cmd.Flags().StringVar(&awsCLI, "aws", "", "path to the AWS CLI")
+	cmd.Flags().StringVar(&output, "output", "json", "ignored; always json")
+	_ = cmd.MarkFlagRequired("cluster-name")
+	_ = cmd.MarkFlagRequired("region")
 	return cmd
 }
 
@@ -201,6 +232,7 @@ only by you. The account is then scanned by kurix aws discover.
 			if err := onboard.SaveSTS(e.paths, id.Account, c); err != nil {
 				return err
 			}
+			_ = onboard.ClearTokenCache(e.paths)
 			if err := onboard.SaveState(e.paths, st); err != nil {
 				return err
 			}
@@ -295,6 +327,7 @@ func newAWSLogoutCommand() *cobra.Command {
 			if err := e.auth.Logout(); err != nil {
 				return err
 			}
+			_ = onboard.ClearTokenCache(e.paths)
 			fmt.Fprintln(cmd.OutOrStdout(), "Signed out of AWS SSO.")
 			return nil
 		},
@@ -461,9 +494,13 @@ func newAWSDiscoverCommand(g *globalOptions) *cobra.Command {
 			}
 			errOut := cmd.ErrOrStderr()
 			last := time.Time{}
+			tty := isTerminal(errOut)
 			d := &onboard.Discoverer{API: e.api, SSO: st.SSO, Token: e.auth.TokenFunc(st.SSO), Regions: st.Regions,
 				STS: func(id string) aws.CredentialsProvider { return onboard.STSProvider(e.paths, id) },
 				Progress: func(p onboard.Progress) {
+					if !tty && p.Phase != "done" {
+						return // one summary line when the output is a log or a pipe
+					}
 					if time.Since(last) < time.Second && p.Phase != "done" {
 						return
 					}
@@ -528,8 +565,13 @@ func printClusters(cmd *cobra.Command, g *globalOptions, st *onboard.State) erro
 		p.row("ACCOUNT", "REGION", "CLUSTER", "VERSION", "ENDPOINT", "ACCESS", "BASTION", "CONTEXT")
 		for _, c := range st.Clusters {
 			access := c.Recommended
-			if c.Configured {
-				access = c.Access
+			if c.Configured && c.Access != c.Recommended {
+				// The cluster changed since it was configured (e.g. its
+				// endpoint went private): say so instead of the stale value.
+				access = c.Access + " → " + c.Recommended + " (run configure)"
+				if c.Recommended == onboard.AccessUnreachable {
+					access = c.Access + " → unreachable"
+				}
 			}
 			bastion := c.Bastion
 			if bastion == "" && len(c.Bastions) > 0 {
@@ -654,7 +696,7 @@ when it connects, or run: kurix tunnel <context>
 			if len(sel) == 0 {
 				return errors.New("name the clusters to configure, or pass --all")
 			}
-			out, err := onboard.Configure(e.paths, st, sel, onboard.Tools{AWS: onboard.LookTool("aws")})
+			out, err := onboard.Configure(e.paths, st, sel, onboard.Tools{AWS: onboard.LookTool("aws"), Kurix: onboard.SelfPath()})
 			if err != nil {
 				return err
 			}
@@ -789,4 +831,14 @@ func openBrowser(url string) {
 	if err := cmd.Start(); err == nil {
 		go func() { _ = cmd.Wait() }()
 	}
+}
+
+// isTerminal reports whether w is a console, where \r redraws a line.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }

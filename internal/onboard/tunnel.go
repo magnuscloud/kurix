@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,10 +29,28 @@ type Tunnel struct {
 	Port    int
 	Bastion string
 
-	cmd  *exec.Cmd
-	out  *tail
-	done chan struct{}
-	err  error
+	cmd    *exec.Cmd
+	out    *tail
+	done   chan struct{}
+	err    error
+	aws    string   // AWS CLI path, to end the SSM session on Stop
+	env    []string // its environment
+	region string
+	job    jobHandle // Windows: the job that kills the plugin with us
+}
+
+var sessionIDRE = regexp.MustCompile(`SessionId:\s*(\S+)`)
+
+// SessionID is the SSM session the tunnel runs in, once the plugin has
+// printed it.
+func (t *Tunnel) SessionID() string {
+	if t == nil || t.out == nil {
+		return ""
+	}
+	if m := sessionIDRE.FindStringSubmatch(t.out.String()); m != nil {
+		return strings.TrimRight(m[1], ".")
+	}
+	return ""
 }
 
 // TunnelArgs are the AWS CLI arguments for a cluster's tunnel.
@@ -102,14 +121,16 @@ func StartTunnel(ctx context.Context, p Paths, c Cluster) (*Tunnel, error) {
 		}
 		return nil, fmt.Errorf("local port %d for %s is in use by another program", c.LocalPort, c.Context)
 	}
-	t := &Tunnel{Context: c.Context, Port: c.LocalPort, Bastion: c.Bastion, out: &tail{max: 4096}, done: make(chan struct{})}
+	t := &Tunnel{Context: c.Context, Port: c.LocalPort, Bastion: c.Bastion, out: &tail{max: 4096}, done: make(chan struct{}),
+		aws: aws, env: AWSEnv(os.Environ(), p, c), region: c.Region}
 	t.cmd = exec.Command(aws, TunnelArgs(c)...)
-	t.cmd.Env = AWSEnv(os.Environ(), p, c)
+	t.cmd.Env = t.env
 	t.cmd.Stdout, t.cmd.Stderr = t.out, t.out
 	setProcessGroup(t.cmd)
 	if err := t.cmd.Start(); err != nil {
 		return nil, fmt.Errorf("starting the SSM tunnel: %w", err)
 	}
+	t.job = bindToParent(t.cmd)
 	go func() { t.err = t.cmd.Wait(); close(t.done) }()
 
 	deadline := time.Now().Add(45 * time.Second)
@@ -160,20 +181,31 @@ func (t *Tunnel) Output() string {
 	return s
 }
 
-// Stop closes the tunnel, including the plugin process the AWS CLI started.
+// Stop closes the tunnel, including the plugin process the AWS CLI started,
+// and ends the SSM session so it does not stay Active in AWS.
 func (t *Tunnel) Stop() {
 	if t == nil || t.cmd == nil || t.cmd.Process == nil {
 		return
 	}
+	defer t.job.close()
 	select {
 	case <-t.done:
 		return
 	default:
 	}
+	id := t.SessionID()
 	killTree(t.cmd)
 	select {
 	case <-t.done:
 	case <-time.After(5 * time.Second):
+	}
+	if id != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		end := exec.CommandContext(ctx, t.aws, "ssm", "terminate-session", "--session-id", id, "--region", t.region, "--output", "json")
+		end.Env = t.env
+		hideWindow(end)
+		_ = end.Run() // best effort: AWS also ends idle sessions after 20 minutes
 	}
 }
 

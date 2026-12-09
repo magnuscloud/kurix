@@ -197,6 +197,7 @@ func (s *Service) CancelLogin() {
 // Logout forgets the SSO token.
 func (s *Service) Logout() error {
 	s.CancelLogin()
+	_ = onboard.ClearTokenCache(s.Paths)
 	return s.Auth.Logout()
 }
 
@@ -233,6 +234,7 @@ func (s *Service) PasteSTS(ctx context.Context, text, name string) (*onboard.Acc
 	if err := onboard.SaveSTS(s.Paths, id.Account, c); err != nil {
 		return nil, err
 	}
+	_ = onboard.ClearTokenCache(s.Paths)
 	if err := onboard.SaveState(s.Paths, st); err != nil {
 		return nil, err
 	}
@@ -263,6 +265,7 @@ func (s *Service) ForgetSTS(accountID string) error {
 	if err := onboard.RemoveSTS(s.Paths, accountID); err != nil {
 		return err
 	}
+	_ = onboard.ClearTokenCache(s.Paths)
 	return onboard.SaveState(s.Paths, st)
 }
 
@@ -458,5 +461,5 @@ func (s *Service) Configure(sel []onboard.Selection) ([]onboard.Configured, erro
 	if err != nil {
 		return nil, err
 	}
-	return onboard.Configure(s.Paths, st, sel, onboard.Tools{AWS: s.Look("aws")})
+	return onboard.Configure(s.Paths, st, sel, onboard.Tools{AWS: s.Look("aws"), Kurix: onboard.SelfPath()})
 }

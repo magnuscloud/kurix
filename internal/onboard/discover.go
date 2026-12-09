@@ -229,7 +229,7 @@ func (d *Discoverer) scanRegion(ctx context.Context, a Account, region string, c
 			continue
 		}
 		c := clusterFrom(a, region, out.Cluster)
-		c.AccessEntry = accessEntry(ctx, api, c, a.Role)
+		c.AccessEntry = accessEntry(ctx, api, c, a)
 		if needsBastion(c) {
 			ins, err := loadInstances()
 			if err != nil {
@@ -321,19 +321,30 @@ func recommend(c *Cluster) {
 			c.Notes = append(c.Notes, "private endpoint only, and no bastion host has an online SSM agent: start "+c.Bastions[0].ID+" or check its SSM agent and instance role")
 		}
 	}
-	if c.AccessEntry == "missing" {
+	if c.AccessEntry == "missing" && c.Role == STSRole {
+		c.Notes = append(c.Notes, "no EKS access entry was found for the signed-in identity: Kubernetes may refuse it until the cluster owner adds one")
+	} else if c.AccessEntry == "missing" {
 		c.Notes = append(c.Notes, "no EKS access entry was found for the "+c.Role+" role: Kubernetes may refuse it until the cluster owner adds one")
 	}
 }
 
-// accessEntry checks whether the cluster grants the SSO role access through
-// an EKS access entry. SSO roles are IAM roles named
-// AWSReservedSSO_<permission set>_<suffix>.
-func accessEntry(ctx context.Context, api EKSAPI, c Cluster, role string) string {
+// accessEntry checks whether the cluster grants the account's identity
+// access through an EKS access entry. SSO roles are IAM roles named
+// AWSReservedSSO_<permission set>_<suffix>; pasted credentials match the
+// principal GetCallerIdentity reported.
+func accessEntry(ctx context.Context, api EKSAPI, c Cluster, a Account) string {
 	if c.AuthMode == string(ekstypes.AuthenticationModeConfigMap) || c.AuthMode == "" {
 		return "unknown"
 	}
-	want := strings.ToLower("AWSReservedSSO_" + role + "_")
+	match := func(arn string) bool {
+		return strings.Contains(strings.ToLower(arn), strings.ToLower("AWSReservedSSO_"+a.Role+"_"))
+	}
+	if a.Auth == AuthSTS {
+		if a.Identity == "" {
+			return "unknown"
+		}
+		match = func(arn string) bool { return PrincipalMatches(a.Identity, arn) }
+	}
 	var next *string
 	for {
 		out, err := api.ListAccessEntries(ctx, &eks.ListAccessEntriesInput{ClusterName: aws.String(c.Name), NextToken: next})
@@ -341,7 +352,7 @@ func accessEntry(ctx context.Context, api EKSAPI, c Cluster, role string) string
 			return "unknown"
 		}
 		for _, arn := range out.AccessEntries {
-			if strings.Contains(strings.ToLower(arn), want) {
+			if match(arn) {
 				return "found"
 			}
 		}
@@ -453,4 +464,32 @@ func rankBastions(all []instance, c Cluster) []Bastion {
 		out = out[:10]
 	}
 	return out
+}
+
+// PrincipalMatches reports whether an access entry's principal ARN is the
+// IAM principal behind a caller ARN from sts:GetCallerIdentity:
+//
+//	arn:aws:iam::1:root                       -> arn:aws:iam::1:root
+//	arn:aws:iam::1:user/path/name             -> the same user
+//	arn:aws:sts::1:assumed-role/Name/session  -> arn:aws:iam::1:role[/path]/Name
+func PrincipalMatches(caller, entry string) bool {
+	caller, entry = strings.ToLower(caller), strings.ToLower(entry)
+	if caller == entry {
+		return true
+	}
+	parts := strings.SplitN(caller, ":", 6)
+	if len(parts) != 6 {
+		return false
+	}
+	acct, res := parts[4], parts[5]
+	if !strings.HasPrefix(res, "assumed-role/") {
+		return false
+	}
+	role := strings.SplitN(strings.TrimPrefix(res, "assumed-role/"), "/", 2)[0]
+	ep := strings.SplitN(entry, ":", 6)
+	if len(ep) != 6 || ep[4] != acct || !strings.HasPrefix(ep[5], "role/") {
+		return false
+	}
+	name := ep[5][strings.LastIndex(ep[5], "/")+1:]
+	return name == role
 }

@@ -167,7 +167,7 @@ func (m *Manager) Use(ctx context.Context, name string) error {
 
 	var tunnel *onboard.Tunnel
 	if cluster != nil && cluster.Access == onboard.AccessSSM {
-		m.log.Info("opening SSM tunnel", "context", name, "bastion", cluster.Bastion, "port", cluster.LocalPort)
+		m.log.Debug("opening SSM tunnel", "context", name, "bastion", cluster.Bastion, "port", cluster.LocalPort)
 		t, err := onboard.StartTunnel(ctx, m.paths, *cluster)
 		if err != nil {
 			m.noteFailure(err)

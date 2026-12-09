@@ -85,6 +85,7 @@ func newPodsCommand(g *globalOptions) *cobra.Command {
 		return out, nil
 	}, func(p *printer, v any) { printPods(p, v.([]inspect.PodInfo)) })
 	cmd.Flags().StringVarP(&ns, "namespace", "n", "", "namespace (default: all namespaces)")
+	allNamespacesFlag(cmd)
 	cmd.Flags().BoolVar(&unhealthy, "unhealthy", false, "show only pods that are not healthy")
 	return cmd
 }
@@ -102,6 +103,7 @@ func newDeploymentsCommand(g *globalOptions) *cobra.Command {
 		return in.Deployments(ctx, ns)
 	}, func(p *printer, v any) { printDeployments(p, v.([]inspect.DeploymentInfo)) })
 	cmd.Flags().StringVarP(&ns, "namespace", "n", "", "namespace (default: all namespaces)")
+	allNamespacesFlag(cmd)
 	return cmd
 }
 
@@ -118,6 +120,7 @@ func newEventsCommand(g *globalOptions) *cobra.Command {
 		return in.Events(ctx, f)
 	}, func(p *printer, v any) { printEvents(p, v.([]inspect.EventInfo)) })
 	cmd.Flags().StringVarP(&f.Namespace, "namespace", "n", "", "namespace (default: all namespaces)")
+	allNamespacesFlag(cmd)
 	cmd.Flags().BoolVarP(&f.WarningOnly, "warnings", "w", false, "show only Warning events")
 	cmd.Flags().IntVar(&f.Limit, "limit", 50, "maximum number of events (0 for all)")
 	return cmd
@@ -140,4 +143,10 @@ func join(s []string) string {
 		return "-"
 	}
 	return strings.Join(s, ",")
+}
+
+// allNamespacesFlag accepts kubectl's -A/--all-namespaces, which is the
+// default anyway, so muscle memory does not end in an error.
+func allNamespacesFlag(cmd *cobra.Command) {
+	cmd.Flags().BoolP("all-namespaces", "A", false, "all namespaces (the default unless -n is given)")
 }

@@ -108,6 +108,9 @@ type Configured struct {
 // Tools are the local commands the generated configs call.
 type Tools struct {
 	AWS string // path to the AWS CLI v2 (used by kubectl and Kurix for tokens)
+	// Kurix is this binary; when set, contexts get tokens through
+	// `kurix aws token`, which caches them (much faster than the AWS CLI).
+	Kurix string
 }
 
 var instanceRE = regexp.MustCompile(`^(i|mi)-[0-9a-f]{8,17}$`)
@@ -238,10 +241,14 @@ func writeKubeconfig(p Paths, s *State, tools Tools) error {
 		}
 		cl.Extensions = nil
 		user := clientcmdapi.NewAuthInfo()
+		command, args := awsCmd, []string{"eks", "get-token", "--cluster-name", c.Name, "--region", c.Region, "--output", "json"}
+		if tools.Kurix != "" {
+			command, args = tools.Kurix, append([]string{"aws", "token", "--aws", awsCmd}, args[2:]...)
+		}
 		user.Exec = &clientcmdapi.ExecConfig{
 			APIVersion: "client.authentication.k8s.io/v1beta1",
-			Command:    awsCmd,
-			Args:       []string{"eks", "get-token", "--cluster-name", c.Name, "--region", c.Region, "--output", "json"},
+			Command:    command,
+			Args:       args,
 			Env: []clientcmdapi.ExecEnvVar{
 				{Name: "AWS_CONFIG_FILE", Value: p.AWSConfig},
 				{Name: "AWS_SHARED_CREDENTIALS_FILE", Value: p.AWSCredentials},

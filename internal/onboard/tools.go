@@ -55,6 +55,8 @@ func LookTool(name string) string {
 	return ""
 }
 
+var pluginVersionRE = regexp.MustCompile(`\d+\.\d+\.\d+(\.\d+)?`)
+
 var awsVersionRE = regexp.MustCompile(`aws-cli/(\d+)\.(\S+)`)
 
 // CheckTools reports the AWS CLI v2 and the Session Manager plugin.
@@ -82,6 +84,10 @@ func CheckTools(ctx context.Context) []Tool {
 	plugin := Tool{Name: "Session Manager plugin", Need: "SSM tunnels to private clusters through a bastion host"}
 	if p := LookTool("session-manager-plugin"); p != "" {
 		plugin.Path, plugin.OK = p, true
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		out, _ := exec.CommandContext(ctx, p, "--version").Output()
+		plugin.Version = pluginVersionRE.FindString(string(out))
 	} else {
 		plugin.Hint = installHint("session-manager-plugin")
 	}
