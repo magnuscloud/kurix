@@ -52,12 +52,14 @@ Two principles guide the design:
 
 | Phase | Focus | Deliverables | Status |
 |---|---|---|---|
-| **1 – MVP** | Visibility | Cluster health, nodes, pods, deployments, events (Web UI + CLI, read-only) | ✅ This release |
-| 2 – Diagnostics | Rule engine | CrashLoopBackOff, OOMKilled, Pending, image errors, probe failures, with evidence | Planned |
-| 3 – RCA | Correlation | Log collection and correlation, root cause analysis, recommendations | Planned |
-| 4 – Advanced | Assessments | Networking, security and configuration assessments | Planned |
-| 5 – AI | Assistance | Natural-language troubleshooting, AI-assisted RCA over collected evidence (pluggable LLM) | Planned |
-| 6 – Automation | Remediation | Approval-based remediation with audit trail | Planned |
+| **1 – MVP** | Visibility | Cluster health, nodes, pods, deployments, events (Web UI + CLI, read-only) | ✅ Done |
+| 1 – Onboarding | Access | AWS SSO sign-in, EKS cluster discovery, private clusters through a bastion | 🚧 In progress |
+| 2 – Diagnostics & RCA | Evidence and cause | CrashLoopBackOff, OOMKilled, Pending, image and probe failures, with log and event correlation; every finding carries its evidence and a probable root cause | Next |
+| 2 – "Explain this" | Early AI | AI summary of findings in plain language, grounded only in the collected evidence (pluggable LLM) | Next |
+| 2 – Reports | Sharing | Exportable PDF / Markdown cluster health and RCA report | Next |
+| 3 – Assessments | Breadth | Networking and security assessments; multi-cluster view | Planned |
+| 4 – AI assistant | Assistance | Full natural-language troubleshooting assistant over the evidence | Planned |
+| 5 – Automation | Remediation | Approval-based remediation with an audit log | Planned |
 
 ---
 
@@ -86,8 +88,8 @@ Two principles guide the design:
 | CLI | Cobra |
 | Frontend | React 19 + TypeScript, Vite |
 | Metrics (Phase 2+) | Metrics Server / Prometheus |
-| Logs (Phase 3+) | Kubernetes API / Loki |
-| AI RCA (Phase 5) | Pluggable LLM integration |
+| Logs (Phase 2+) | Kubernetes API / Loki |
+| AI explanations (Phase 2+) | Pluggable LLM integration |
 | Packaging | Single binary with embedded UI, Docker image, Kubernetes manifest (Helm planned) |
 | Authentication | Kubernetes RBAC / cloud IAM via kubeconfig |
 
@@ -196,7 +198,7 @@ make lint
 - **Read-only by construction in Phase 1.** The engine issues only GET/LIST calls; the HTTP server rejects all non-GET methods; the in-cluster role has no write verbs.
 - **Bounded by your RBAC.** Kurix acts with the identity in your kubeconfig (or its service account), so it can never see more than you can.
 - **Local by default.** `kurix serve` binds to `127.0.0.1`. Expose it deliberately, behind your own authentication, if you need to.
-- **Future writes are approval-gated.** Remediation (Phase 6) will be a separate, opt-in module with its own RBAC role, explicit per-action approval and an audit log.
+- **Future writes are approval-gated.** Remediation (Phase 5) will be a separate, opt-in module with its own RBAC role, explicit per-action approval and an audit log.
 
 ## Repository layout
 
