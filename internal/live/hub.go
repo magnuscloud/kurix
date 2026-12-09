@@ -61,7 +61,7 @@ func New(log *slog.Logger) *Hub { return newHub(100*time.Millisecond, log) }
 // minGap spaces notifications during a burst (a rollout), so clients
 // refetch at most a few times a second while a single change still
 // arrives about 100 ms after it happened.
-const minGap = 400 * time.Millisecond
+const minGap = 250 * time.Millisecond
 
 // Watch feeds the hub from a cluster's informers until ctx is cancelled.
 func (h *Hub) Watch(ctx context.Context, cs kubernetes.Interface) {

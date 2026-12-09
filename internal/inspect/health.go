@@ -237,8 +237,17 @@ func (in *Inspector) Health(ctx context.Context) (*ClusterHealth, error) {
 		}
 	}
 
-	// Pods. podCause remembers why a Deployment's pods are failing.
-	podCause := map[string]string{} // namespace/deployment -> "Reason (pod)"
+	// Pods. A failing pod of an unavailable or degraded Deployment is
+	// reported once, inside the Deployment's finding, not twice.
+	depUnhealthy := map[string]bool{}
+	for _, d := range deps {
+		depUnhealthy[d.Namespace+"/"+d.Name] = d.Status == StatusCritical || d.Status == StatusWarning
+	}
+	type cause struct {
+		f    Finding
+		more int
+	}
+	podCause := map[string]*cause{} // namespace/deployment
 	h.Pods.Total = len(rawPods)
 	for i := range rawPods {
 		raw := &rawPods[i]
@@ -299,15 +308,17 @@ func (in *Inspector) Health(ctx context.Context) (*ClusterHealth, error) {
 		} else if p.Restarts > 0 {
 			text += fmt.Sprintf(" (%d restarts)", p.Restarts)
 		}
-		h.add(Finding{Severity: p.Status, Kind: "Pod", Name: p.Namespace + "/" + p.Name, Reason: reason, Message: text, Evidence: evidence})
-		if rs := ownerOf(raw, "ReplicaSet"); rs != "" {
-			if i := strings.LastIndex(rs, "-"); i > 0 {
-				k := p.Namespace + "/" + rs[:i]
-				if _, ok := podCause[k]; !ok {
-					podCause[k] = reason + " (pod " + p.Name + ")"
-				}
+		f := Finding{Severity: p.Status, Kind: "Pod", Name: p.Namespace + "/" + p.Name, Reason: reason, Message: text, Evidence: evidence}
+		if dep := deploymentOf(raw); dep != "" && depUnhealthy[p.Namespace+"/"+dep] {
+			k := p.Namespace + "/" + dep
+			if c := podCause[k]; c == nil {
+				podCause[k] = &cause{f: f}
+			} else {
+				c.more++
 			}
+			continue
 		}
+		h.add(f)
 	}
 
 	// Deployments.
@@ -317,8 +328,15 @@ func (in *Inspector) Health(ctx context.Context) (*ClusterHealth, error) {
 		n.Deployments++
 		evidence := ev.of(d.Namespace, "Deployment", d.Name)
 		msg := fmt.Sprintf("%d/%d replicas available", d.Available, d.Desired)
-		if c := podCause[d.Namespace+"/"+d.Name]; c != "" {
-			msg += "; its pods are failing: " + c
+		reason := ""
+		if c := podCause[d.Namespace+"/"+d.Name]; c != nil {
+			_, pod, _ := strings.Cut(c.f.Name, "/")
+			msg += "; pod " + pod + " " + c.f.Message
+			if c.more > 0 {
+				msg += fmt.Sprintf(" (and %d more failing pods)", c.more)
+			}
+			reason = c.f.Reason
+			evidence = append(c.f.Evidence, evidence...)
 		} else if d.Message != "" && !strings.Contains(d.Message, "minimum availability") {
 			msg += ": " + d.Message
 		}
@@ -328,12 +346,12 @@ func (in *Inspector) Health(ctx context.Context) (*ClusterHealth, error) {
 		case StatusWarning:
 			h.Deployments.Degraded++
 			n.Status = worse(n.Status, StatusWarning)
-			h.add(Finding{Severity: StatusWarning, Kind: "Deployment", Name: d.Namespace + "/" + d.Name, Reason: "Degraded", Message: msg, Evidence: evidence})
+			h.add(Finding{Severity: StatusWarning, Kind: "Deployment", Name: d.Namespace + "/" + d.Name, Reason: firstNonEmpty(reason, "Degraded"), Message: msg, Evidence: evidence})
 		case StatusCritical:
 			h.Deployments.Unavailable++
 			n.UnavailableDeploys++
 			n.Status = worse(n.Status, StatusCritical)
-			h.add(Finding{Severity: StatusCritical, Kind: "Deployment", Name: d.Namespace + "/" + d.Name, Reason: "Unavailable", Message: msg, Evidence: evidence})
+			h.add(Finding{Severity: StatusCritical, Kind: "Deployment", Name: d.Namespace + "/" + d.Name, Reason: firstNonEmpty(reason, "Unavailable"), Message: msg, Evidence: evidence})
 		}
 	}
 
@@ -372,6 +390,16 @@ func jobInfo(j *batchv1.Job) JobInfo {
 		ji.Status = StatusWarning
 	}
 	return ji
+}
+
+// deploymentOf is the Deployment behind a pod's ReplicaSet
+// (<deployment>-<pod-template-hash>), or "".
+func deploymentOf(p *corev1.Pod) string {
+	rs := ownerOf(p, "ReplicaSet")
+	if i := strings.LastIndex(rs, "-"); i > 0 {
+		return rs[:i]
+	}
+	return ""
 }
 
 func ownerOf(p *corev1.Pod, kind string) string {

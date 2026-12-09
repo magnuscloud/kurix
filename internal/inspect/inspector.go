@@ -230,6 +230,9 @@ var criticalReasons = map[string]bool{
 // restartWarningThreshold flags pods that restart often even if currently Running.
 const restartWarningThreshold = 5
 
+// startupGrace is how long a Pending pod without an error is just starting.
+const startupGrace = 90 * time.Second
+
 func podInfo(p *corev1.Pod) PodInfo {
 	pi := PodInfo{
 		Namespace:  p.Namespace,
@@ -354,7 +357,7 @@ func containerMessage(c *ContainerInfo) string {
 	oom := c.Reason == "OOMKilled" || c.LastReason == "OOMKilled"
 	switch {
 	case oom:
-		m := "container " + c.Name + " was killed for using more memory than its limit"
+		m := "container " + c.Name + " was OOMKilled: it used more memory than its limit"
 		if c.MemoryLimit != "" {
 			m += " (" + c.MemoryLimit + ")"
 		}
@@ -399,6 +402,11 @@ func classifyPod(p *corev1.Pod, pi PodInfo, ready int) Status {
 	case corev1.PodPending:
 		if criticalReasons[pi.Reason] || pi.Reason == "Unschedulable" {
 			return StatusCritical
+		}
+		// A pod that was just created is still starting (ContainerCreating,
+		// pulling its image): not a problem yet.
+		if !p.CreationTimestamp.IsZero() && time.Since(p.CreationTimestamp.Time) < startupGrace {
+			return StatusHealthy
 		}
 		return StatusWarning
 	}

@@ -193,3 +193,31 @@ func TestHealthWithoutNodePermission(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestDeploymentFindingCarriesPodCause(t *testing.T) {
+	crash := owned(pod("shop", "api-5d9f7c-x1", corev1.PodRunning, waiting("api", "CrashLoopBackOff", 4)), "ReplicaSet", "api-5d9f7c")
+	crash2 := owned(pod("shop", "api-5d9f7c-x2", corev1.PodRunning, waiting("api", "CrashLoopBackOff", 4)), "ReplicaSet", "api-5d9f7c")
+	lone := pod("shop", "debug", corev1.PodRunning, waiting("sh", "CrashLoopBackOff", 4))
+	starting := pod("shop", "new", corev1.PodPending)
+	starting.CreationTimestamp = metav1.NewTime(time.Now().Add(-10 * time.Second))
+	in := newTestInspector(readyNode("n", true), crash, crash2, lone, starting, deployment("shop", "api", 2, 0),
+		warn("shop", "Pod", "api-5d9f7c-x1", "BackOff", "Back-off restarting failed container", 9, time.Minute))
+	h, err := in.Health(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if find(h, "Pod", "shop/api-5d9f7c-x1") != nil || find(h, "Pod", "shop/api-5d9f7c-x2") != nil {
+		t.Error("pods of an unavailable Deployment are reported inside its finding, not twice")
+	}
+	d := find(h, "Deployment", "shop/api")
+	if d == nil || !strings.Contains(d.Message, "pod api-5d9f7c-x1 CrashLoopBackOff") || !strings.Contains(d.Message, "1 more failing pod") ||
+		d.Reason != "CrashLoopBackOff" || len(d.Evidence) == 0 {
+		t.Errorf("deployment finding = %+v", d)
+	}
+	if find(h, "Pod", "shop/debug") == nil {
+		t.Error("a pod without a Deployment keeps its own finding")
+	}
+	if find(h, "Pod", "shop/new") != nil || h.Pods.Unhealthy != 3 {
+		t.Errorf("a pod that is just starting is not unhealthy (unhealthy=%d)", h.Pods.Unhealthy)
+	}
+}

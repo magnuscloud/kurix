@@ -74,8 +74,12 @@ func printHealth(p *printer, h *inspect.ClusterHealth) {
 	fmt.Fprintf(p.tw, "Cluster:\t%s (%s)\n", dash(h.Context), dash(h.Server))
 	fmt.Fprintf(p.tw, "Version:\t%s\n", dash(h.Version))
 	fmt.Fprintf(p.tw, "Status:\t%s\n", h.Status)
-	fmt.Fprintf(p.tw, "Nodes:\t%d total, %d ready, %d not ready, %d under pressure, %d cordoned\n",
-		h.Nodes.Total, h.Nodes.Ready, h.Nodes.NotReady, h.Nodes.Pressure, h.Nodes.Cordoned)
+	if contains(h.Unreadable, "nodes") {
+		fmt.Fprintf(p.tw, "Nodes:\tnot readable with these credentials\n")
+	} else {
+		fmt.Fprintf(p.tw, "Nodes:\t%d total, %d ready, %d not ready, %d under pressure, %d cordoned\n",
+			h.Nodes.Total, h.Nodes.Ready, h.Nodes.NotReady, h.Nodes.Pressure, h.Nodes.Cordoned)
+	}
 	fmt.Fprintf(p.tw, "Pods:\t%d total, %d running, %d pending, %d failed, %d unhealthy, %d restarts\n",
 		h.Pods.Total, h.Pods.Running, h.Pods.Pending, h.Pods.Failed, h.Pods.Unhealthy, h.Pods.Restarts)
 	fmt.Fprintf(p.tw, "Deployments:\t%d total, %d available, %d degraded, %d unavailable\n",
@@ -102,7 +106,7 @@ func printHealth(p *printer, h *inspect.ClusterHealth) {
 		p.row()
 		p.row("SEVERITY", "KIND", "NAME", "FINDING")
 		for _, f := range h.Findings {
-			p.row(f.Severity, f.Kind, dash(f.Name), truncate(f.Message, 160))
+			p.row(f.Severity, f.Kind, dash(f.Name), truncate(f.Message, 240))
 			if len(f.Evidence) > 0 {
 				p.row("", "", "", "  event: "+truncate(f.Evidence[0], 150))
 			}
@@ -140,4 +144,13 @@ func printEvents(p *printer, evs []inspect.EventInfo) {
 	for _, e := range evs {
 		p.row(age(e.LastSeen), dash(e.Namespace), e.Type, e.Reason, e.Object, e.Count, truncate(e.Message, 100))
 	}
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }

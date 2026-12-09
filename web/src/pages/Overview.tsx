@@ -68,12 +68,20 @@ export function Overview() {
               tone={`tone-${h.status.toLowerCase()}`}
               detail={`${h.findings.length} findings`}
             />
-            <Stat
-              label="Nodes ready"
-              value={`${h.nodes.ready}/${h.nodes.total}`}
-              detail={`${h.nodes.pressure} under pressure · ${h.nodes.cordoned} cordoned`}
-              tone={h.nodes.notReady ? "tone-critical" : undefined}
-            />
+            {h.unreadable?.includes("nodes") ? (
+              <Stat
+                label="Nodes ready"
+                value="—"
+                detail="not readable with these credentials"
+              />
+            ) : (
+              <Stat
+                label="Nodes ready"
+                value={`${h.nodes.ready}/${h.nodes.total}`}
+                detail={`${h.nodes.pressure} under pressure · ${h.nodes.cordoned} cordoned`}
+                tone={h.nodes.notReady ? "tone-critical" : undefined}
+              />
+            )}
             <Stat
               label="Pods unhealthy"
               value={h.pods.unhealthy}
