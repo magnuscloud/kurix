@@ -127,6 +127,16 @@ func MergeAccounts(fresh, saved []Account, pref []string) []Account {
 			a.Role = PickRole(a.Roles, pref)
 		}
 	}
+	// Accounts signed in with pasted keys are not in the SSO listing.
+	listed := map[string]bool{}
+	for _, a := range fresh {
+		listed[a.ID] = true
+	}
+	for _, a := range saved {
+		if a.Auth == AuthSTS && !listed[a.ID] {
+			fresh = append(fresh, a)
+		}
+	}
 	return fresh
 }
 

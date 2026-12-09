@@ -41,6 +41,11 @@ type SSMAPI interface {
 	PingStatuses(ctx context.Context) (map[string]string, error)
 }
 
+// STSAPI says who a set of credentials belongs to (read-only).
+type STSAPI interface {
+	GetCallerIdentity(ctx context.Context) (Identity, error)
+}
+
 // apiError is an AWS error response. It implements smithy.APIError so
 // errText and errCode treat it like the SDK's errors.
 type apiError struct {
@@ -139,6 +144,10 @@ func (r rpc) decodeError(status int, b []byte) error {
 			Message string `xml:"Message"`
 		} `xml:"Errors>Error"`
 	}
+	var sq struct { // STS: <ErrorResponse><Error>...
+		Code    string `xml:"Error>Code"`
+		Message string `xml:"Error>Message"`
+	}
 	var j struct {
 		Type    string `json:"__type"`
 		Message string `json:"message"`
@@ -147,6 +156,8 @@ func (r rpc) decodeError(status int, b []byte) error {
 	switch {
 	case xml.Unmarshal(b, &q) == nil && len(q.Errors) > 0:
 		e.Code, e.Message = q.Errors[0].Code, q.Errors[0].Message
+	case xml.Unmarshal(b, &sq) == nil && sq.Code != "":
+		e.Code, e.Message = sq.Code, sq.Message
 	case json.Unmarshal(b, &j) == nil && j.Type != "":
 		e.Code = j.Type[strings.LastIndex(j.Type, "#")+1:]
 		e.Message = j.Message + j.Msg
@@ -265,4 +276,25 @@ func (c ssmClient) PingStatuses(ctx context.Context) (map[string]string, error) 
 			return out, nil
 		}
 	}
+}
+
+// ---- STS (Query protocol, XML responses) -----------------------------------
+
+type stsClient struct{ rpc }
+
+func (c stsClient) GetCallerIdentity(ctx context.Context) (Identity, error) {
+	p := url.Values{"Action": {"GetCallerIdentity"}, "Version": {"2011-06-15"}}
+	b, err := c.send(ctx, []byte(p.Encode()), http.Header{"Content-Type": {"application/x-www-form-urlencoded; charset=utf-8"}})
+	if err != nil {
+		return Identity{}, err
+	}
+	var out struct {
+		Account string `xml:"GetCallerIdentityResult>Account"`
+		Arn     string `xml:"GetCallerIdentityResult>Arn"`
+		UserID  string `xml:"GetCallerIdentityResult>UserId"`
+	}
+	if err := xml.Unmarshal(b, &out); err != nil {
+		return Identity{}, fmt.Errorf("reading the STS response: %w", err)
+	}
+	return Identity{Account: out.Account, Arn: out.Arn, UserID: out.UserID}, nil
 }

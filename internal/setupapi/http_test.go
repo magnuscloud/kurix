@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,7 +35,14 @@ func (fakeOIDC) CreateToken(context.Context, *ssooidc.CreateTokenInput, ...func(
 
 type factory struct{ onboard.SDK }
 
-func (factory) OIDC(string) onboard.OIDCAPI { return fakeOIDC{} }
+func (factory) OIDC(string) onboard.OIDCAPI   { return fakeOIDC{} }
+func (factory) STS(aws.Config) onboard.STSAPI { return fakeSTS{} }
+
+type fakeSTS struct{}
+
+func (fakeSTS) GetCallerIdentity(context.Context) (onboard.Identity, error) {
+	return onboard.Identity{Account: "570000000000", Arn: "arn:aws:iam::570000000000:root"}, nil
+}
 
 func newService(t *testing.T) *Service {
 	t.Helper()
@@ -152,5 +160,31 @@ func TestContextsWithoutKubeconfig(t *testing.T) {
 	rec = request(h, http.MethodPost, Prefix+"connect", `{"context":"nope"}`, jsonHdr)
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("connect to a missing context = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestPasteSTSAddsAccountWithoutSSO(t *testing.T) {
+	s := newService(t)
+	h := s.Handler()
+	body := `{"credentials":"$Env:AWS_ACCESS_KEY_ID=\"ASIAABCDEFGHIJKLMNOP\"\n$Env:AWS_SECRET_ACCESS_KEY=\"sec\"\n$Env:AWS_SESSION_TOKEN=\"tok\"","name":"sandbox"}`
+	if rec := request(h, http.MethodPost, Prefix+"aws/sts", body, jsonHdr); rec.Code != http.StatusOK {
+		t.Fatalf("paste = %d %s", rec.Code, rec.Body)
+	}
+	rec := request(h, http.MethodGet, Prefix+"aws/status?tools=0", "", nil)
+	if !strings.Contains(rec.Body.String(), `"accountId":"570000000000"`) || strings.Contains(rec.Body.String(), "ASIAABCDEFGHIJKLMNOP") {
+		t.Errorf("status = %s", rec.Body)
+	}
+	rec = request(h, http.MethodGet, Prefix+"aws/accounts", "", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"auth":"sts"`) {
+		t.Errorf("accounts = %d %s", rec.Code, rec.Body)
+	}
+	if rec := request(h, http.MethodPost, Prefix+"aws/sts", `{"credentials":"nothing"}`, jsonHdr); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad paste = %d", rec.Code)
+	}
+	if rec := request(h, http.MethodPost, Prefix+"aws/sts/forget", `{"accountId":"570000000000"}`, jsonHdr); rec.Code != http.StatusOK {
+		t.Errorf("forget = %d %s", rec.Code, rec.Body)
+	}
+	if _, err := os.Stat(s.Paths.AWSCredentials); !os.IsNotExist(err) {
+		t.Error("credentials file should be removed")
 	}
 }

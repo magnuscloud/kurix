@@ -45,6 +45,7 @@ type Factory interface {
 	EKS(cfg aws.Config) EKSAPI
 	EC2(cfg aws.Config) EC2API
 	SSM(cfg aws.Config) SSMAPI
+	STS(cfg aws.Config) STSAPI
 }
 
 // SDK is the Factory backed by the AWS SDK for Go v2.
@@ -68,6 +69,7 @@ func (SDK) SSO(region string) SSOAPI   { return sso.NewFromConfig(baseConfig(reg
 func (SDK) EKS(cfg aws.Config) EKSAPI  { return eks.NewFromConfig(cfg) }
 func (SDK) EC2(cfg aws.Config) EC2API  { return ec2Client{newRPC(cfg, "ec2")} }
 func (SDK) SSM(cfg aws.Config) SSMAPI  { return ssmClient{newRPC(cfg, "ssm")} }
+func (SDK) STS(cfg aws.Config) STSAPI  { return stsClient{newRPC(cfg, "sts")} }
 
 // roleCredentials gets credentials for one account and role from the SSO
 // portal with the cached access token. They live in memory only.

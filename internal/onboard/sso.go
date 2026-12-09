@@ -20,7 +20,7 @@ import (
 )
 
 // ErrNotSignedIn means there is no usable SSO token: sign in first.
-var ErrNotSignedIn = errors.New("not signed in to AWS SSO (run `kurix aws login` or use Connect AWS in the UI)")
+var ErrNotSignedIn = errors.New("not signed in to AWS (use Connect AWS in the UI, or run `kurix aws login` or `kurix aws sts`)")
 
 var regionRE = regexp.MustCompile(`^[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d$`)
 

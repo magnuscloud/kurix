@@ -164,3 +164,13 @@ tr.notes td { border-top: none; padding-top: 0; }
 .problems li { margin: 3px 0; font-size: 12.5px; }
 .configured pre { background: #0f172a; color: #e2e8f0; padding: 12px 14px; border-radius: 6px; overflow-x: auto; font-size: 12.5px; }
 .files code { background: var(--unknown-bg); padding: 1px 5px; border-radius: 4px; }
+
+/* Sign-in method tabs and the pasted-credentials form */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 12px 0 14px; }
+.tabs button { font: inherit; background: none; border: none; border-bottom: 2px solid transparent; padding: 8px 14px; cursor: pointer; color: var(--muted, #64748b); margin-bottom: -1px; }
+.tabs button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.sts-form { display: flex; flex-direction: column; gap: 10px; }
+.sts-form textarea { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); width: 100%; box-sizing: border-box; resize: vertical; -webkit-text-security: none; }
+.sts-list { width: 100%; margin-bottom: 12px; }
+.sts-list td.actions { text-align: right; }
+.ok-line { color: var(--accent); }

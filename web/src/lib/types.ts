@@ -180,6 +180,16 @@ export interface SetupStatus {
   clusters: number;
   configured: number;
   scannedAt?: string;
+  sts: STSAccount[];
+}
+
+/** An account signed in with pasted STS credentials (the keys never leave the server). */
+export interface STSAccount {
+  accountId: string;
+  name: string;
+  identity: string;
+  expiresAt?: string;
+  expired: boolean;
 }
 
 export interface Account {
@@ -189,6 +199,8 @@ export interface Account {
   roles: string[];
   role?: string;
   skip?: boolean;
+  auth?: "sts";
+  identity?: string;
 }
 
 export type Access = "direct" | "ssm" | "unreachable";

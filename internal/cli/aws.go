@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/spf13/cobra"
 
 	"github.com/magnuscloud/kurix/internal/connect"
@@ -46,6 +48,7 @@ func newAWSCommand(g *globalOptions) *cobra.Command {
 discover the clusters and bastion hosts, and write kubeconfig contexts.
 
   kurix aws login --start-url https://my-org.awsapps.com/start --region eu-west-1
+  kurix aws sts < keys.txt      # or: paste temporary credentials instead of SSO
   kurix aws discover            # every account and enabled region
   kurix aws configure --all     # write contexts to ~/.kurix/kubeconfig
   kurix contexts                # list them; kurix health --context <name>
@@ -53,7 +56,7 @@ discover the clusters and bastion hosts, and write kubeconfig contexts.
 Every AWS call is read-only, and nothing is written to any cluster.
 Your own ~/.aws/config and ~/.kube/config are not changed.`,
 	}
-	cmd.AddCommand(newAWSLoginCommand(), newAWSStatusCommand(), newAWSLogoutCommand(),
+	cmd.AddCommand(newAWSLoginCommand(), newAWSSTSCommand(), newAWSStatusCommand(), newAWSLogoutCommand(),
 		newAWSAccountsCommand(g), newAWSDiscoverCommand(g), newAWSClustersCommand(g), newAWSConfigureCommand(g))
 	return cmd
 }
@@ -120,6 +123,102 @@ func newAWSLoginCommand() *cobra.Command {
 	return cmd
 }
 
+func newAWSSTSCommand() *cobra.Command {
+	var name, file, forget string
+	cmd := &cobra.Command{
+		Use:   "sts",
+		Short: "Sign in with pasted temporary AWS credentials instead of SSO",
+		Long: `Paste the temporary credentials your AWS access portal shows (PowerShell,
+bash, cmd or credentials-file lines, or the JSON from aws sts), then press
+Ctrl+Z Enter (Windows) or Ctrl+D. Kurix checks them with
+sts:GetCallerIdentity and keeps them in ~/.kurix/aws/credentials, readable
+only by you. The account is then scanned by kurix aws discover.
+
+  kurix aws sts --name sandbox
+  kurix aws sts --file keys.txt
+  kurix aws sts --forget 123456789012`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			e, err := newAWSEnv()
+			if err != nil {
+				return err
+			}
+			st, err := onboard.LoadState(e.paths)
+			if err != nil {
+				return err
+			}
+			if forget != "" {
+				a := st.Account(forget)
+				if a == nil || a.Auth != onboard.AuthSTS {
+					return fmt.Errorf("no pasted credentials for account %s", forget)
+				}
+				var keep []onboard.Account
+				for _, x := range st.Accounts {
+					if x.ID != forget {
+						keep = append(keep, x)
+					}
+				}
+				st.Accounts = keep
+				if err := onboard.RemoveSTS(e.paths, forget); err != nil {
+					return err
+				}
+				if err := onboard.SaveState(e.paths, st); err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), "Forgot the pasted credentials for", forget)
+				return nil
+			}
+			var text []byte
+			if file != "" {
+				text, err = os.ReadFile(file)
+			} else {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Paste the credentials, then press Ctrl+Z Enter (Windows) or Ctrl+D:")
+				text, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), 64<<10))
+			}
+			if err != nil {
+				return err
+			}
+			c, err := onboard.ParseSTS(string(text))
+			if err != nil {
+				return err
+			}
+			id, err := onboard.VerifySTS(cmd.Context(), e.api, c)
+			if err != nil {
+				return err
+			}
+			acct := onboard.STSAccount(id, name, c)
+			if old := st.Account(id.Account); old != nil {
+				if old.UsesSSO() {
+					return fmt.Errorf("account %s is already connected through AWS SSO", id.Account)
+				}
+				if name == "" {
+					acct.Name = old.Name
+				}
+				*old = acct
+			} else {
+				st.Accounts = append(st.Accounts, acct)
+			}
+			if err := onboard.SaveSTS(e.paths, id.Account, c); err != nil {
+				return err
+			}
+			if err := onboard.SaveState(e.paths, st); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "Signed in to account %s as %s.\n", id.Account, id.Arn)
+			if !c.Temporary() {
+				fmt.Fprintln(out, "Note: these are long-term access keys. Temporary (ASIA…) credentials are safer.")
+			}
+			fmt.Fprintln(out, "Next: kurix aws discover")
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "a friendly name for the account (used in context names)")
+	cmd.Flags().StringVar(&file, "file", "", "read the credentials from this file instead of the terminal")
+	cmd.Flags().StringVar(&forget, "forget", "", "remove the pasted credentials for this account ID")
+	return cmd
+}
+
 func newAWSStatusCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
@@ -150,6 +249,20 @@ func newAWSStatusCommand() *cobra.Command {
 				if c.Configured {
 					configured++
 				}
+			}
+			for _, a := range st.Accounts {
+				if a.Auth != onboard.AuthSTS {
+					continue
+				}
+				state := "pasted credentials"
+				if a.Expires != nil {
+					if time.Now().After(*a.Expires) {
+						state = "pasted credentials EXPIRED; run kurix aws sts again"
+					} else {
+						state += ", until " + a.Expires.Local().Format(time.RFC1123)
+					}
+				}
+				p.row("STS "+a.ID, a.Identity, state)
 			}
 			p.row("Accounts", len(st.Accounts))
 			p.row("Clusters", fmt.Sprintf("%d found, %d configured", len(st.Clusters), configured))
@@ -319,9 +432,19 @@ func newAWSDiscoverCommand(g *globalOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			st, tok, err := e.signedIn(cmd.Context())
+			st, err := onboard.LoadState(e.paths)
 			if err != nil {
 				return err
+			}
+			needSSO := len(st.Accounts) == 0
+			for _, a := range st.Accounts {
+				needSSO = needSSO || (!a.Skip && a.UsesSSO())
+			}
+			tok := ""
+			if needSSO {
+				if st, tok, err = e.signedIn(cmd.Context()); err != nil {
+					return err
+				}
 			}
 			if len(st.Accounts) == 0 {
 				fresh, err := onboard.ListAccounts(cmd.Context(), e.api.SSO(st.SSO.Region), tok)
@@ -339,6 +462,7 @@ func newAWSDiscoverCommand(g *globalOptions) *cobra.Command {
 			errOut := cmd.ErrOrStderr()
 			last := time.Time{}
 			d := &onboard.Discoverer{API: e.api, SSO: st.SSO, Token: e.auth.TokenFunc(st.SSO), Regions: st.Regions,
+				STS: func(id string) aws.CredentialsProvider { return onboard.STSProvider(e.paths, id) },
 				Progress: func(p onboard.Progress) {
 					if time.Since(last) < time.Second && p.Phase != "done" {
 						return

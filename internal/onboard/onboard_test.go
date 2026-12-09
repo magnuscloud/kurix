@@ -157,6 +157,7 @@ func (f fakeFactory) SSO(string) SSOAPI         { return fakeSSO{} }
 func (f fakeFactory) EKS(cfg aws.Config) EKSAPI { return fakeEKS{f.w, cfg} }
 func (f fakeFactory) EC2(cfg aws.Config) EC2API { return fakeEC2{f.w, cfg} }
 func (f fakeFactory) SSM(cfg aws.Config) SSMAPI { return fakeSSM{f.w} }
+func (f fakeFactory) STS(cfg aws.Config) STSAPI { return fakeSTS{cfg} }
 
 type kv [2]string
 

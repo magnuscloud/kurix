@@ -34,10 +34,12 @@ const SessionName = "kurix"
 
 // Paths are the files Kurix keeps for onboarding.
 type Paths struct {
-	Home       string // ~/.kurix
-	AWSConfig  string // ~/.kurix/aws/config
-	State      string // ~/.kurix/aws/setup.json
-	Kubeconfig string // ~/.kurix/kubeconfig
+	Home      string // ~/.kurix
+	AWSConfig string // ~/.kurix/aws/config
+	// AWSCredentials holds pasted STS keys (0600, never in the repo).
+	AWSCredentials string // ~/.kurix/aws/credentials
+	State          string // ~/.kurix/aws/setup.json
+	Kubeconfig     string // ~/.kurix/kubeconfig
 }
 
 // DefaultHome is $KURIX_HOME, or ~/.kurix.
@@ -55,10 +57,11 @@ func DefaultHome() (string, error) {
 // PathsIn returns the onboarding paths under home.
 func PathsIn(home string) Paths {
 	return Paths{
-		Home:       home,
-		AWSConfig:  filepath.Join(home, "aws", "config"),
-		State:      filepath.Join(home, "aws", "setup.json"),
-		Kubeconfig: filepath.Join(home, "kubeconfig"),
+		Home:           home,
+		AWSConfig:      filepath.Join(home, "aws", "config"),
+		AWSCredentials: filepath.Join(home, "aws", "credentials"),
+		State:          filepath.Join(home, "aws", "setup.json"),
+		Kubeconfig:     filepath.Join(home, "kubeconfig"),
 	}
 }
 
@@ -88,7 +91,18 @@ type Account struct {
 	Role string `json:"role,omitempty"`
 	// Skip leaves the account out of discovery.
 	Skip bool `json:"skip,omitempty"`
+	// Auth is how Kurix signs in to the account: "" for SSO, or AuthSTS
+	// for pasted credentials (then Identity and Expires describe them).
+	Auth     string     `json:"auth,omitempty"`
+	Identity string     `json:"identity,omitempty"`
+	Expires  *time.Time `json:"expires,omitempty"`
 }
+
+// AuthSTS marks an account signed in with pasted STS credentials.
+const AuthSTS = "sts"
+
+// UsesSSO reports whether the account needs the SSO sign-in.
+func (a Account) UsesSSO() bool { return a.Auth != AuthSTS }
 
 // Access says how Kurix reaches a cluster's API server.
 const (

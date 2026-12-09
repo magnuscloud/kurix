@@ -113,6 +113,8 @@ export const setup = {
   login: (sso: SSOConfig) => post<LoginJob>("/setup/aws/login", sso),
   cancelLogin: () => post<{ ok: boolean }>("/setup/aws/login/cancel"),
   logout: () => post<{ ok: boolean }>("/setup/aws/logout"),
+  pasteSTS: (credentials: string, name: string) => post<Account>("/setup/aws/sts", { credentials, name }),
+  forgetSTS: (accountId: string) => post<{ ok: boolean }>("/setup/aws/sts/forget", { accountId }),
   accounts: (refresh = false, signal?: AbortSignal) =>
     get<{ accounts: Account[] | null; regions: string[] | null }>("/setup/aws/accounts", { refresh: refresh ? 1 : undefined }, signal),
   saveAccounts: (accounts: { id: string; role: string; skip: boolean }[], regions: string[]) =>

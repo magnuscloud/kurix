@@ -46,7 +46,7 @@ func TunnelArgs(c Cluster) []string {
 // Kurix AWS config and profile, and none of the shell's own credentials.
 func AWSEnv(base []string, p Paths, c Cluster) []string {
 	drop := map[string]bool{"AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_SESSION_TOKEN": true,
-		"AWS_SECURITY_TOKEN": true, "AWS_PROFILE": true, "AWS_DEFAULT_PROFILE": true, "AWS_CONFIG_FILE": true,
+		"AWS_SECURITY_TOKEN": true, "AWS_PROFILE": true, "AWS_DEFAULT_PROFILE": true, "AWS_CONFIG_FILE": true, "AWS_SHARED_CREDENTIALS_FILE": true,
 		"AWS_REGION": true, "AWS_DEFAULT_REGION": true, "AWS_PAGER": true}
 	var env []string
 	pathKey, pathVal := "PATH", ""
@@ -67,7 +67,7 @@ func AWSEnv(base []string, p Paths, c Cluster) []string {
 		dirs = append(dirs, filepath.Dir(pl))
 	}
 	env = append(env, pathKey+"="+strings.Join(dirs, string(os.PathListSeparator)),
-		"AWS_CONFIG_FILE="+p.AWSConfig, "AWS_PROFILE="+ProfileName(c.AccountID, c.Role),
+		"AWS_CONFIG_FILE="+p.AWSConfig, "AWS_SHARED_CREDENTIALS_FILE="+p.AWSCredentials, "AWS_PROFILE="+ProfileName(c.AccountID, c.Role),
 		"AWS_REGION="+c.Region, "AWS_PAGER=")
 	return env
 }

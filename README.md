@@ -54,7 +54,9 @@ node kurix.cjs ui
 
 Open **Connect AWS** (also linked from the "No cluster connected" page):
 
-1. **Sign in with AWS SSO**: enter your start URL (e.g. `https://my-org.awsapps.com/start`) and the Identity Center region, then approve the code in the browser tab that opens.
+1. **Sign in to AWS**, either way (or both):
+   - **AWS SSO**: enter your start URL (e.g. `https://my-org.awsapps.com/start`) and the Identity Center region, then approve the code in the browser tab that opens.
+   - **Paste STS credentials**: paste the temporary keys from your access portal's "Access keys" page (PowerShell, bash, cmd or credentials-file lines) or the JSON from `aws sts get-session-token`. Kurix checks them with `sts:GetCallerIdentity` and keeps them in `~/.kurix/aws/credentials` (readable only by you). Paste fresh ones when they expire.
 2. **Choose accounts and roles**: untick accounts to skip, pick the role, and choose every enabled region or a list.
 3. **Discover**: a progress bar shows accounts and regions scanned. Results are grouped by account, with endpoint type, access entry, recommended access and the best bastion candidates (with their SSM status).
 4. **Configure**: pick Direct or SSM tunnel and a bastion per cluster (or type another instance ID), then **Configure**, and **Connect**. The topbar's cluster picker switches between contexts at any time.
@@ -63,6 +65,7 @@ Open **Connect AWS** (also linked from the "No cluster connected" page):
 
 ```powershell
 node kurix.cjs aws login --start-url https://my-org.awsapps.com/start --region eu-west-1
+node kurix.cjs aws sts --name sandbox --file keys.txt            # or pasted STS credentials (stdin without --file)
 node kurix.cjs aws accounts --role 111122223333=ReadOnlyAccess    # optional: choose roles, --only / --skip accounts
 node kurix.cjs aws discover                                       # or --regions eu-west-1,us-east-1
 node kurix.cjs aws configure --all                                # or name clusters; --bastion <cluster>=i-0123...

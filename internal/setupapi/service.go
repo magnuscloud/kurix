@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+
 	"github.com/magnuscloud/kurix/internal/connect"
 	"github.com/magnuscloud/kurix/internal/onboard"
 )
@@ -78,6 +80,17 @@ type Status struct {
 	Clusters  int               `json:"clusters"`
 	Configure int               `json:"configured"`
 	ScannedAt *time.Time        `json:"scannedAt,omitempty"`
+	// STS lists accounts signed in with pasted credentials.
+	STS []STSStatus `json:"sts"`
+}
+
+// STSStatus describes one account's pasted credentials (never the keys).
+type STSStatus struct {
+	AccountID string     `json:"accountId"`
+	Name      string     `json:"name"`
+	Identity  string     `json:"identity"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	Expired   bool       `json:"expired"`
 }
 
 func (s *Service) status(ctx context.Context, withTools bool) (*Status, error) {
@@ -86,10 +99,17 @@ func (s *Service) status(ctx context.Context, withTools bool) (*Status, error) {
 		return nil, err
 	}
 	out := &Status{SSO: st.SSO, Accounts: len(st.Accounts), Clusters: len(st.Clusters),
-		Paths: map[string]string{"awsConfig": s.Paths.AWSConfig, "kubeconfig": s.Paths.Kubeconfig, "state": s.Paths.State, "tokenCache": s.Auth.CacheFile}}
+		Paths: map[string]string{"awsConfig": s.Paths.AWSConfig, "kubeconfig": s.Paths.Kubeconfig, "state": s.Paths.State, "tokenCache": s.Auth.CacheFile, "credentials": s.Paths.AWSCredentials}}
 	for _, c := range st.Clusters {
 		if c.Configured {
 			out.Configure++
+		}
+	}
+	out.STS = []STSStatus{}
+	for _, a := range st.Accounts {
+		if a.Auth == onboard.AuthSTS {
+			out.STS = append(out.STS, STSStatus{AccountID: a.ID, Name: a.Name, Identity: a.Identity, ExpiresAt: a.Expires,
+				Expired: a.Expires != nil && time.Now().After(*a.Expires)})
 		}
 	}
 	if !st.ScannedAt.IsZero() {
@@ -180,6 +200,72 @@ func (s *Service) Logout() error {
 	return s.Auth.Logout()
 }
 
+// PasteSTS checks pasted credentials, stores them in the Kurix credentials
+// file and adds (or refreshes) their account, ready for discovery.
+func (s *Service) PasteSTS(ctx context.Context, text, name string) (*onboard.Account, error) {
+	c, err := onboard.ParseSTS(text)
+	if err != nil {
+		return nil, err
+	}
+	id, err := onboard.VerifySTS(ctx, s.API, c)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := onboard.LoadState(s.Paths)
+	if err != nil {
+		return nil, err
+	}
+	acct := onboard.STSAccount(id, name, c)
+	if old := st.Account(id.Account); old != nil {
+		if old.UsesSSO() {
+			return nil, errors.New("account " + id.Account + " is already connected through AWS SSO")
+		}
+		if strings.TrimSpace(name) == "" {
+			acct.Name = old.Name
+		}
+		acct.Skip = false
+		*old = acct
+	} else {
+		st.Accounts = append(st.Accounts, acct)
+	}
+	if err := onboard.SaveSTS(s.Paths, id.Account, c); err != nil {
+		return nil, err
+	}
+	if err := onboard.SaveState(s.Paths, st); err != nil {
+		return nil, err
+	}
+	s.Log.Info("added pasted AWS credentials", "account", id.Account, "identity", id.Arn)
+	return &acct, nil
+}
+
+// ForgetSTS removes an account's pasted credentials, the account, and the
+// clusters found in it that are not configured.
+func (s *Service) ForgetSTS(accountID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := onboard.LoadState(s.Paths)
+	if err != nil {
+		return err
+	}
+	a := st.Account(accountID)
+	if a == nil || a.Auth != onboard.AuthSTS {
+		return errors.New("no pasted credentials for account " + accountID)
+	}
+	accounts := st.Accounts[:0]
+	for _, x := range st.Accounts {
+		if x.ID != accountID {
+			accounts = append(accounts, x)
+		}
+	}
+	st.Accounts = accounts
+	if err := onboard.RemoveSTS(s.Paths, accountID); err != nil {
+		return err
+	}
+	return onboard.SaveState(s.Paths, st)
+}
+
 func (s *Service) signedInState(ctx context.Context) (*onboard.State, string, error) {
 	st, err := onboard.LoadState(s.Paths)
 	if err != nil {
@@ -198,14 +284,15 @@ func (s *Service) signedInState(ctx context.Context) (*onboard.State, string, er
 // Accounts lists the accounts and roles from SSO (refresh) or from the
 // last listing, with the user's role choices.
 func (s *Service) Accounts(ctx context.Context, refresh bool) (*onboard.State, error) {
-	if !refresh {
-		st, err := onboard.LoadState(s.Paths)
-		if err != nil {
-			return nil, err
-		}
-		if len(st.Accounts) > 0 {
-			return st, nil
-		}
+	saved, err := onboard.LoadState(s.Paths)
+	if err != nil {
+		return nil, err
+	}
+	if !refresh && len(saved.Accounts) > 0 {
+		return saved, nil
+	}
+	if saved.SSO.StartURL == "" && len(saved.Accounts) > 0 {
+		return saved, nil // pasted credentials only: nothing to list
 	}
 	st, tok, err := s.signedInState(ctx)
 	if err != nil {
@@ -284,12 +371,21 @@ func cleanRegions(in []string) []string {
 
 // StartDiscovery scans the chosen accounts in the background.
 func (s *Service) StartDiscovery(ctx context.Context) error {
-	st, _, err := s.signedInState(ctx)
+	st, err := onboard.LoadState(s.Paths)
 	if err != nil {
 		return err
 	}
+	needSSO := false
+	for _, a := range st.Accounts {
+		needSSO = needSSO || (!a.Skip && a.UsesSSO())
+	}
+	if needSSO {
+		if st, _, err = s.signedInState(ctx); err != nil {
+			return err
+		}
+	}
 	if len(st.Accounts) == 0 {
-		return errors.New("list your AWS accounts first")
+		return errors.New("sign in with AWS SSO or paste credentials first")
 	}
 	s.mu.Lock()
 	if s.discovery.State == "running" {
@@ -302,6 +398,7 @@ func (s *Service) StartDiscovery(ctx context.Context) error {
 
 	d := &onboard.Discoverer{
 		API: s.API, SSO: st.SSO, Token: s.Auth.TokenFunc(st.SSO), Regions: st.Regions,
+		STS: func(id string) aws.CredentialsProvider { return onboard.STSProvider(s.Paths, id) },
 		Progress: func(p onboard.Progress) {
 			s.mu.Lock()
 			s.discovery.Progress = p

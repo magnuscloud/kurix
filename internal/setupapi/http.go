@@ -40,6 +40,28 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST "+Prefix+"aws/logout", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, map[string]bool{"ok": true}, s.Logout())
 	})
+	mux.HandleFunc("POST "+Prefix+"aws/sts", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Credentials string `json:"credentials"`
+			Name        string `json:"name"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		a, err := s.PasteSTS(ctx, in.Credentials, in.Name)
+		reply(w, a, err)
+	})
+	mux.HandleFunc("POST "+Prefix+"aws/sts/forget", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			AccountID string `json:"accountId"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		reply(w, map[string]bool{"ok": true}, s.ForgetSTS(in.AccountID))
+	})
 	mux.HandleFunc("GET "+Prefix+"aws/accounts", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		defer cancel()

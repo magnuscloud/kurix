@@ -37,6 +37,8 @@ type Discoverer struct {
 	AccountWorkers int
 	RegionWorkers  int
 	Progress       func(Progress)
+	// STS gives the credentials of accounts signed in with pasted keys.
+	STS func(accountID string) aws.CredentialsProvider
 }
 
 // Result is what one discovery run found.
@@ -137,7 +139,12 @@ func (d *Discoverer) Run(ctx context.Context, accounts []Account) (*Result, erro
 
 // scanAccount lists clusters in every region of one account.
 func (d *Discoverer) scanAccount(ctx context.Context, a Account, workers int) ([]Cluster, []Problem, int) {
-	creds := aws.NewCredentialsCache(roleCredentials{sso: d.API.SSO(d.SSO.Region), token: d.Token, accountID: a.ID, role: a.Role})
+	var creds aws.CredentialsProvider
+	if a.Auth == AuthSTS && d.STS != nil {
+		creds = d.STS(a.ID)
+	} else {
+		creds = aws.NewCredentialsCache(roleCredentials{sso: d.API.SSO(d.SSO.Region), token: d.Token, accountID: a.ID, role: a.Role})
+	}
 	problem := func(region, msg string) Problem { return Problem{AccountID: a.ID, Region: region, Message: msg} }
 
 	regions := d.Regions
