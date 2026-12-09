@@ -1,0 +1,29 @@
+{
+  "name": "kurix-ui",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Kurix web UI (React + TypeScript)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build && node -e \"require('fs').writeFileSync('dist/.keep','')\"",
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "clean": "node -e \"const fs=require('fs');for(const f of fs.readdirSync('dist'))if(f!=='.keep')fs.rmSync('dist/'+f,{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "~5.9",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,11 @@
+/bin/
+*.test
+*.out
+coverage.*
+web/node_modules/
+web/dist/*
+!web/dist/.keep
+web/*.tsbuildinfo
+.DS_Store
+.idea/
+.vscode/

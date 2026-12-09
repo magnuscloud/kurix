@@ -1,0 +1,115 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"testing/fstest"
+
+	"github.com/magnuscloud/kurix/internal/inspect"
+)
+
+type stubInspector struct {
+	lastNS     string
+	lastFilter inspect.EventFilter
+	err        error
+}
+
+func (s *stubInspector) Health(context.Context) (*inspect.ClusterHealth, error) {
+	return &inspect.ClusterHealth{Status: inspect.StatusHealthy}, s.err
+}
+func (s *stubInspector) Nodes(context.Context) ([]inspect.NodeInfo, error) {
+	return []inspect.NodeInfo{{Name: "n1"}}, s.err
+}
+func (s *stubInspector) Pods(_ context.Context, ns string) ([]inspect.PodInfo, error) {
+	s.lastNS = ns
+	return []inspect.PodInfo{}, s.err
+}
+func (s *stubInspector) Deployments(_ context.Context, ns string) ([]inspect.DeploymentInfo, error) {
+	s.lastNS = ns
+	return []inspect.DeploymentInfo{}, s.err
+}
+func (s *stubInspector) Events(_ context.Context, f inspect.EventFilter) ([]inspect.EventInfo, error) {
+	s.lastFilter = f
+	return []inspect.EventInfo{}, s.err
+}
+
+func do(t *testing.T, h http.Handler, method, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
+	return rec
+}
+
+func TestReadEndpoints(t *testing.T) {
+	stub := &stubInspector{}
+	h := NewServer(stub, nil, nil).Handler()
+	for _, path := range []string{"/api/v1/health", "/api/v1/nodes", "/api/v1/pods", "/api/v1/deployments", "/api/v1/events", "/api/v1/info"} {
+		rec := do(t, h, http.MethodGet, path)
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s = %d", path, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+			t.Errorf("GET %s content-type = %q", path, ct)
+		}
+	}
+}
+
+func TestQueryParameters(t *testing.T) {
+	stub := &stubInspector{}
+	h := NewServer(stub, nil, nil).Handler()
+	do(t, h, http.MethodGet, "/api/v1/pods?namespace=payments")
+	if stub.lastNS != "payments" {
+		t.Errorf("namespace not passed: %q", stub.lastNS)
+	}
+	do(t, h, http.MethodGet, "/api/v1/events?type=Warning&limit=5&namespace=x")
+	if !stub.lastFilter.WarningOnly || stub.lastFilter.Limit != 5 || stub.lastFilter.Namespace != "x" {
+		t.Errorf("event filter = %+v", stub.lastFilter)
+	}
+	if rec := do(t, h, http.MethodGet, "/api/v1/events?limit=abc"); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad limit = %d, want 400", rec.Code)
+	}
+}
+
+func TestWritesAreRejected(t *testing.T) {
+	h := NewServer(&stubInspector{}, nil, nil).Handler()
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		rec := do(t, h, m, "/api/v1/pods")
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s = %d, want 405", m, rec.Code)
+		}
+	}
+}
+
+func TestEngineErrorsBecome502(t *testing.T) {
+	h := NewServer(&stubInspector{err: errors.New("forbidden")}, nil, nil).Handler()
+	rec := do(t, h, http.MethodGet, "/api/v1/nodes")
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	var body map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if body["error"] != "forbidden" {
+		t.Errorf("body = %v", body)
+	}
+}
+
+func TestUIFallback(t *testing.T) {
+	ui := fstest.MapFS{
+		"index.html":    {Data: []byte("<html>app</html>")},
+		"assets/app.js": {Data: []byte("js")},
+	}
+	h := NewServer(&stubInspector{}, ui, nil).Handler()
+	if rec := do(t, h, http.MethodGet, "/assets/app.js"); rec.Body.String() != "js" {
+		t.Errorf("asset body = %q", rec.Body.String())
+	}
+	if rec := do(t, h, http.MethodGet, "/pods"); rec.Body.String() != "<html>app</html>" {
+		t.Errorf("SPA fallback body = %q", rec.Body.String())
+	}
+	if rec := do(t, h, http.MethodGet, "/api/v1/nope"); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown api = %d", rec.Code)
+	}
+}

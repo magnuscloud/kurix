@@ -1,0 +1,79 @@
+// Package kube builds Kubernetes API clients for Kurix.
+//
+// Kurix works with any conformant cluster (EKS, AKS, GKE, on-prem). It
+// authenticates with whatever the kubeconfig or in-cluster service account
+// provides, so access is always bounded by the caller's Kubernetes RBAC.
+package kube
+
+import (
+	"fmt"
+	"os"
+
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+)
+
+// Options selects which cluster to talk to.
+type Options struct {
+	// Kubeconfig is an explicit kubeconfig path. Empty means the default
+	// loading rules ($KUBECONFIG, then ~/.kube/config).
+	Kubeconfig string
+	// Context overrides the kubeconfig's current-context.
+	Context string
+}
+
+// Client bundles the typed clientset with metadata about the connection.
+type Client struct {
+	Clientset   kubernetes.Interface
+	ContextName string
+	Host        string
+}
+
+// New returns a client. It tries the kubeconfig first and falls back to the
+// in-cluster service account when running inside a Pod.
+func New(opts Options) (*Client, error) {
+	cfg, ctxName, err := restConfig(opts)
+	if err != nil {
+		return nil, err
+	}
+	cfg.UserAgent = "kurix"
+	// Conservative client-side rate limits: Kurix is read-heavy and must
+	// never put pressure on the API server it is diagnosing.
+	cfg.QPS = 20
+	cfg.Burst = 40
+
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("creating clientset: %w", err)
+	}
+	return &Client{Clientset: cs, ContextName: ctxName, Host: cfg.Host}, nil
+}
+
+func restConfig(opts Options) (*rest.Config, string, error) {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	if opts.Kubeconfig != "" {
+		rules.ExplicitPath = opts.Kubeconfig
+	}
+	overrides := &clientcmd.ConfigOverrides{CurrentContext: opts.Context}
+	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides)
+
+	cfg, err := loader.ClientConfig()
+	if err == nil {
+		raw, _ := loader.RawConfig()
+		name := raw.CurrentContext
+		if opts.Context != "" {
+			name = opts.Context
+		}
+		return cfg, name, nil
+	}
+
+	// Fall back to in-cluster config only when no kubeconfig was requested.
+	if opts.Kubeconfig == "" && os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+		inCluster, icErr := rest.InClusterConfig()
+		if icErr == nil {
+			return inCluster, "in-cluster", nil
+		}
+	}
+	return nil, "", fmt.Errorf("loading kubeconfig: %w", err)
+}

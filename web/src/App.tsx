@@ -1,0 +1,24 @@
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { Layout } from "./components/Layout";
+import { Deployments } from "./pages/Deployments";
+import { Events } from "./pages/Events";
+import { Nodes } from "./pages/Nodes";
+import { Overview } from "./pages/Overview";
+import { Pods } from "./pages/Pods";
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route index element={<Overview />} />
+          <Route path="nodes" element={<Nodes />} />
+          <Route path="pods" element={<Pods />} />
+          <Route path="deployments" element={<Deployments />} />
+          <Route path="events" element={<Events />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
+}
