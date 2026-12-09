@@ -11,7 +11,7 @@ LDFLAGS := -s -w \
 	-X $(PKG)/internal/version.Date=$(DATE)
 IMAGE   ?= kurix:$(VERSION)
 
-.PHONY: help build build-go ui test test-go test-ui lint run demo docker clean
+.PHONY: help build build-go ui test test-go test-ui test-launcher lint run demo docker clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -24,10 +24,13 @@ build-go: ## Build the Go binary only (UI is embedded if web/dist was built)
 ui: ## Build the React UI into web/dist
 	cd web && npm ci && npm run build
 
-test: test-go test-ui ## Run all tests
+test: test-go test-ui test-launcher ## Run all tests
 
 test-go: ## Run Go tests
 	go test -race ./...
+
+test-launcher: ## Test the kurix.cjs launcher
+	node --test test/launcher.test.cjs
 
 test-ui: ## Type-check and test the UI
 	cd web && npm run typecheck && npm test

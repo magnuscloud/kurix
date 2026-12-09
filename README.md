@@ -8,6 +8,22 @@ It is built for DevOps, SRE and platform engineering teams who today troubleshoo
 
 > **Status: Phase 1 (MVP).** Read-only cluster health, nodes, pods, deployments and events. Kurix does not modify your cluster.
 
+## Quick start
+
+```bash
+git clone https://github.com/magnuscloud/kurix && cd kurix
+node kurix.cjs ui --demo        # try it with a built-in sample cluster
+node kurix.cjs ui               # your current kubeconfig context
+```
+
+`ui` opens Kurix in your browser at http://127.0.0.1:9100 (from WSL, your Windows browser). Already set up? Update and start:
+
+```bash
+git pull; node kurix.cjs ui
+```
+
+The first run (and the first run after a `git pull` that changed the code) builds the engine, so you need **Go 1.24+** and **Node.js 18+** on your PATH. After that, start-up is instant.
+
 ---
 
 ## Vision
@@ -87,7 +103,21 @@ See [docs/architecture.md](docs/architecture.md) for the code layout and design 
 - Node.js 22+ (only to build the UI)
 - A kubeconfig with read access to a cluster, **or** use `--demo` to try Kurix with a built-in synthetic cluster
 
-### Build
+### The launcher
+
+`kurix.cjs` is a single file with no npm packages, in the same style as Wayfinder's `wayfinder.cjs`. It builds `bin/kurix` when it is missing or older than the source, then runs it.
+
+```bash
+node kurix.cjs ui [--port 9100] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>]
+node kurix.cjs health                 # any engine command is passed through
+node kurix.cjs pods -n payments --unhealthy
+node kurix.cjs build [--force]
+node kurix.cjs help
+```
+
+The default port is 9100, so Kurix and Wayfinder (9000) can run side by side.
+
+### Build with make
 
 ```bash
 make build          # builds the UI and a single binary at bin/kurix with the UI embedded
@@ -171,6 +201,8 @@ make lint
 ## Repository layout
 
 ```
+kurix.cjs            Launcher: node kurix.cjs ui (builds on demand, opens the browser)
+test/                Launcher tests (node:test)
 cmd/kurix/           CLI entrypoint
 internal/cli/        Cobra commands and table output
 internal/api/        Read-only HTTP API and UI serving
