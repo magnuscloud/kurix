@@ -79,7 +79,7 @@ func TestPodClassification(t *testing.T) {
 		{"healthy", pod("a", "ok", corev1.PodRunning, running("app", true, 0)), StatusHealthy, ""},
 		{"crashloop", pod("a", "crash", corev1.PodRunning, waiting("app", "CrashLoopBackOff", 7)), StatusCritical, "CrashLoopBackOff"},
 		{"imagepull", pod("a", "img", corev1.PodPending, waiting("app", "ImagePullBackOff", 0)), StatusCritical, "ImagePullBackOff"},
-		{"not ready", pod("a", "nr", corev1.PodRunning, running("app", false, 0)), StatusWarning, ""},
+		{"not ready", pod("a", "nr", corev1.PodRunning, running("app", false, 0)), StatusWarning, "NotReady"},
 		{"many restarts", pod("a", "flappy", corev1.PodRunning, running("app", true, 12)), StatusWarning, ""},
 		{"completed job", pod("a", "job", corev1.PodSucceeded), StatusHealthy, ""},
 		{"failed", pod("a", "f", corev1.PodFailed), StatusCritical, ""},

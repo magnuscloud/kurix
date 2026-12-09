@@ -9,6 +9,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -35,7 +36,7 @@ func (in *Inspector) Nodes(ctx context.Context) ([]NodeInfo, error) {
 		return nil, fmt.Errorf("listing nodes: %w", err)
 	}
 	pods, err := in.listPods(ctx, "")
-	if err != nil {
+	if err != nil && !apierrors.IsForbidden(err) { // pod counts are optional
 		return nil, fmt.Errorf("listing pods: %w", err)
 	}
 	perNode := map[string]int{}
@@ -122,132 +123,15 @@ func (in *Inspector) Events(ctx context.Context, f EventFilter) ([]EventInfo, er
 	return out, nil
 }
 
-// Health builds the cluster-wide health summary.
-func (in *Inspector) Health(ctx context.Context) (*ClusterHealth, error) {
-	h := &ClusterHealth{
-		Context:     in.context,
-		Server:      in.server,
-		Status:      StatusHealthy,
-		GeneratedAt: in.now().UTC(),
-		Findings:    []Finding{},
-	}
-	h.Version = in.serverVersion()
-
-	nodes, err := in.Nodes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	pods, err := in.Pods(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	deps, err := in.Deployments(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	warnings, err := in.Events(ctx, EventFilter{WarningOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	h.WarningEvents = len(warnings)
-
-	// Nodes.
-	h.Nodes.Total = len(nodes)
-	for _, n := range nodes {
-		if n.Ready {
-			h.Nodes.Ready++
-		} else {
-			h.Nodes.NotReady++
-			h.add(Finding{StatusCritical, "Node", n.Name, "Node is NotReady"})
-		}
-		if len(n.Conditions) > 0 {
-			h.Nodes.Pressure++
-			h.add(Finding{StatusWarning, "Node", n.Name, "Node reports " + strings.Join(n.Conditions, ", ")})
-		}
-		if n.Unschedulable {
-			h.Nodes.Cordoned++
-		}
-	}
-	if h.Nodes.Total == 0 {
-		h.add(Finding{StatusCritical, "Cluster", "", "No nodes registered"})
-	}
-
-	// Namespaces are rolled up from pods and deployments.
-	ns := map[string]*NamespaceHealth{}
-	nsFor := func(name string) *NamespaceHealth {
-		if n, ok := ns[name]; ok {
-			return n
-		}
-		n := &NamespaceHealth{Name: name, Status: StatusHealthy}
-		ns[name] = n
-		return n
-	}
-
-	// Pods.
-	h.Pods.Total = len(pods)
-	for _, p := range pods {
-		n := nsFor(p.Namespace)
-		n.Pods++
-		h.Pods.Restarts += p.Restarts
-		switch corev1.PodPhase(p.Phase) {
-		case corev1.PodRunning:
-			h.Pods.Running++
-		case corev1.PodPending:
-			h.Pods.Pending++
-		case corev1.PodSucceeded:
-			h.Pods.Succeeded++
-		case corev1.PodFailed:
-			h.Pods.Failed++
-		}
-		if p.Status == StatusCritical || p.Status == StatusWarning {
-			h.Pods.Unhealthy++
-			n.UnhealthyPods++
-			n.Status = worse(n.Status, p.Status)
-			msg := p.Phase
-			if p.Reason != "" {
-				msg = p.Reason
-			}
-			if p.Restarts > 0 {
-				msg = fmt.Sprintf("%s (%d restarts)", msg, p.Restarts)
-			}
-			h.add(Finding{p.Status, "Pod", p.Namespace + "/" + p.Name, msg})
-		}
-	}
-
-	// Deployments.
-	h.Deployments.Total = len(deps)
-	for _, d := range deps {
-		n := nsFor(d.Namespace)
-		n.Deployments++
-		switch d.Status {
-		case StatusHealthy:
-			h.Deployments.Available++
-		case StatusWarning:
-			h.Deployments.Degraded++
-			n.Status = worse(n.Status, StatusWarning)
-			h.add(Finding{StatusWarning, "Deployment", d.Namespace + "/" + d.Name,
-				fmt.Sprintf("%d/%d replicas available", d.Available, d.Desired)})
-		case StatusCritical:
-			h.Deployments.Unavailable++
-			n.UnavailableDeploys++
-			n.Status = worse(n.Status, StatusCritical)
-			h.add(Finding{StatusCritical, "Deployment", d.Namespace + "/" + d.Name,
-				fmt.Sprintf("0/%d replicas available", d.Desired)})
-		}
-	}
-
-	h.Namespaces = make([]NamespaceHealth, 0, len(ns))
-	for _, n := range ns {
-		h.Namespaces = append(h.Namespaces, *n)
-	}
-	sort.Slice(h.Namespaces, func(i, j int) bool { return h.Namespaces[i].Name < h.Namespaces[j].Name })
-	sort.SliceStable(h.Findings, func(i, j int) bool {
-		return severityRank(h.Findings[i].Severity) > severityRank(h.Findings[j].Severity)
-	})
-	return h, nil
-}
-
 func (h *ClusterHealth) add(f Finding) {
+	// Evidence that only repeats the message adds nothing.
+	kept := f.Evidence[:0:0]
+	for _, e := range f.Evidence {
+		if m := strings.TrimSpace(firstMessage(e)); m == "" || !strings.Contains(f.Message, m) {
+			kept = append(kept, e)
+		}
+	}
+	f.Evidence = kept
 	h.Findings = append(h.Findings, f)
 	h.Status = worse(h.Status, f.Severity)
 }
@@ -352,6 +236,7 @@ func podInfo(p *corev1.Pod) PodInfo {
 		Name:       p.Name,
 		Phase:      string(p.Status.Phase),
 		Reason:     p.Status.Reason,
+		Message:    strings.TrimSpace(p.Status.Message),
 		Node:       p.Spec.NodeName,
 		PodIP:      p.Status.PodIP,
 		CreatedAt:  p.CreationTimestamp.Time,
@@ -360,26 +245,54 @@ func podInfo(p *corev1.Pod) PodInfo {
 	if len(p.OwnerReferences) > 0 {
 		pi.Owner = p.OwnerReferences[0].Kind + "/" + p.OwnerReferences[0].Name
 	}
+	memLimit := map[string]string{}
+	for _, c := range append(append([]corev1.Container{}, p.Spec.InitContainers...), p.Spec.Containers...) {
+		if q, ok := c.Resources.Limits[corev1.ResourceMemory]; ok {
+			memLimit[c.Name] = q.String()
+		}
+	}
 
 	ready := 0
-	reason := ""
+	// The most telling container: a waiting reason (CrashLoopBackOff,
+	// ImagePullBackOff, ...) beats a terminated one, which beats the last
+	// termination of a running container.
+	var worst *ContainerInfo
+	rank := func(c *ContainerInfo) int {
+		switch {
+		case c.State == "Waiting" && c.Reason != "" && c.Reason != "ContainerCreating" && c.Reason != "PodInitializing":
+			return 3
+		case c.State == "Terminated" && c.Reason != "Completed":
+			return 2
+		case c.LastReason != "" && c.LastReason != "Completed" && c.RestartCount > 0:
+			return 1
+		}
+		return 0
+	}
 	for _, cs := range append(append([]corev1.ContainerStatus{}, p.Status.InitContainerStatuses...), p.Status.ContainerStatuses...) {
-		ci := ContainerInfo{Name: cs.Name, Image: cs.Image, Ready: cs.Ready, RestartCount: int(cs.RestartCount)}
+		ci := ContainerInfo{Name: cs.Name, Image: cs.Image, Ready: cs.Ready, RestartCount: int(cs.RestartCount), MemoryLimit: memLimit[cs.Name]}
 		switch {
 		case cs.State.Waiting != nil:
-			ci.State, ci.Reason = "Waiting", cs.State.Waiting.Reason
+			ci.State, ci.Reason, ci.Message = "Waiting", cs.State.Waiting.Reason, strings.TrimSpace(cs.State.Waiting.Message)
 		case cs.State.Terminated != nil:
-			ci.State, ci.Reason = "Terminated", cs.State.Terminated.Reason
+			t := cs.State.Terminated
+			ci.State, ci.Reason, ci.Message = "Terminated", t.Reason, strings.TrimSpace(t.Message)
+			ci.ExitCode = &t.ExitCode
 		case cs.State.Running != nil:
 			ci.State = "Running"
 		}
-		if cs.LastTerminationState.Terminated != nil {
-			ci.LastReason = cs.LastTerminationState.Terminated.Reason
+		if t := cs.LastTerminationState.Terminated; t != nil {
+			ci.LastReason = t.Reason
+			if ci.ExitCode == nil {
+				ci.ExitCode = &t.ExitCode
+			}
 		}
 		pi.Restarts += ci.RestartCount
 		pi.Containers = append(pi.Containers, ci)
-		if ci.Reason != "" && ci.Reason != "Completed" && reason == "" {
-			reason = ci.Reason
+	}
+	for i := range pi.Containers {
+		c := &pi.Containers[i]
+		if r := rank(c); r > 0 && (worst == nil || r > rank(worst)) {
+			worst = c
 		}
 	}
 	for _, cs := range p.Status.ContainerStatuses {
@@ -388,21 +301,91 @@ func podInfo(p *corev1.Pod) PodInfo {
 		}
 	}
 	pi.Ready = fmt.Sprintf("%d/%d", ready, len(p.Spec.Containers))
-	if reason != "" {
-		pi.Reason = reason
+	if p.Status.Phase == corev1.PodSucceeded {
+		pi.Ready = "-" // finished: 0/1 ready is expected, not alarming
 	}
-	if pi.Reason == "" && p.Status.Phase == corev1.PodPending {
+	if worst != nil {
+		// Between restarts a crash-looping container shows as Terminated
+		// (Error); call it what it is.
+		if worst.State == "Terminated" && worst.RestartCount >= 2 && p.Spec.RestartPolicy != corev1.RestartPolicyNever && worst.Reason != "OOMKilled" {
+			worst.LastReason, worst.Reason = worst.Reason, "CrashLoopBackOff"
+		}
+		pi.Reason = worst.Reason
+		if worst.State == "Running" || worst.Reason == "" {
+			pi.Reason = worst.LastReason
+		}
+		pi.Message = containerMessage(worst)
+	}
+	if p.Status.Phase == corev1.PodPending {
 		for _, c := range p.Status.Conditions {
 			if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
-				pi.Reason = c.Reason // typically "Unschedulable"
+				if pi.Reason == "" {
+					pi.Reason = c.Reason // typically "Unschedulable"
+				}
+				if pi.Message == "" {
+					pi.Message = strings.TrimSpace(c.Message) // "0/3 nodes are available: 3 Insufficient cpu."
+				}
 			}
 		}
+	}
+	if pi.Reason == "" && p.Status.Phase == corev1.PodRunning && ready < len(p.Spec.Containers) {
+		var names []string
+		for _, cs := range p.Status.ContainerStatuses {
+			if !cs.Ready {
+				names = append(names, cs.Name)
+			}
+		}
+		pi.Reason = "NotReady"
+		pi.Message = fmt.Sprintf("%d of %d containers not ready (%s): the readiness probe is failing or the app is still starting", len(p.Spec.Containers)-ready, len(p.Spec.Containers), strings.Join(names, ", "))
 	}
 	if p.DeletionTimestamp != nil {
 		pi.Reason = "Terminating"
 	}
 	pi.Status = classifyPod(p, pi, ready)
 	return pi
+}
+
+// containerMessage says in words what is wrong with a container.
+func containerMessage(c *ContainerInfo) string {
+	code := ""
+	if c.ExitCode != nil {
+		code = fmt.Sprintf("exit code %d", *c.ExitCode)
+	}
+	oom := c.Reason == "OOMKilled" || c.LastReason == "OOMKilled"
+	switch {
+	case oom:
+		m := "container " + c.Name + " was killed for using more memory than its limit"
+		if c.MemoryLimit != "" {
+			m += " (" + c.MemoryLimit + ")"
+		}
+		if c.RestartCount > 0 {
+			m += fmt.Sprintf(", %d restarts", c.RestartCount)
+		}
+		return m
+	case c.Reason == "ImagePullBackOff" || c.Reason == "ErrImagePull" || c.Reason == "InvalidImageName":
+		return fmt.Sprintf("image %q cannot be pulled for container %s", c.Image, c.Name)
+	case c.Reason == "CrashLoopBackOff":
+		m := "container " + c.Name + " keeps crashing"
+		if c.LastReason != "" || code != "" {
+			m += ": last run ended with " + strings.TrimSpace(code+" ("+c.LastReason+")")
+			m = strings.TrimSuffix(strings.TrimSuffix(m, " ()"), "()")
+		}
+		return m + fmt.Sprintf(", %d restarts", c.RestartCount)
+	case c.State == "Terminated":
+		m := "container " + c.Name + " exited with " + code
+		if c.Reason != "" {
+			m += " (" + c.Reason + ")"
+		}
+		if c.RestartCount > 0 {
+			m += fmt.Sprintf(", %d restarts", c.RestartCount)
+		}
+		return m
+	case c.State == "Waiting" && c.Message != "":
+		return "container " + c.Name + ": " + c.Message
+	case c.State == "Running" && c.LastReason != "":
+		return fmt.Sprintf("container %s restarted %d times; last run ended with %s (%s)", c.Name, c.RestartCount, code, c.LastReason)
+	}
+	return ""
 }
 
 func classifyPod(p *corev1.Pod, pi PodInfo, ready int) Status {
@@ -419,8 +402,16 @@ func classifyPod(p *corev1.Pod, pi PodInfo, ready int) Status {
 		}
 		return StatusWarning
 	}
-	if criticalReasons[pi.Reason] {
+	if criticalReasons[pi.Reason] && pi.Reason != "OOMKilled" && pi.Reason != "Error" {
 		return StatusCritical
+	}
+	// Running now, but the last run was killed or crashed: critical only
+	// if it keeps happening.
+	if (pi.Reason == "OOMKilled" || pi.Reason == "Error") && (pi.Restarts >= 3 || ready < len(p.Spec.Containers)) {
+		return StatusCritical
+	}
+	if pi.Reason == "OOMKilled" {
+		return StatusWarning
 	}
 	if ready < len(p.Spec.Containers) || pi.Restarts >= restartWarningThreshold {
 		return StatusWarning

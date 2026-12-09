@@ -1,6 +1,18 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 
-export type LiveKind = "nodes" | "pods" | "deployments" | "events";
+export type LiveKind =
+  | "nodes"
+  | "pods"
+  | "deployments"
+  | "events"
+  | "jobs"
+  | "volumes";
 
 interface LiveState {
   /** True while the change stream from the engine is open. */
@@ -9,7 +21,10 @@ interface LiveState {
   ticks: Record<LiveKind, number>;
 }
 
-const initial: LiveState = { connected: false, ticks: { nodes: 0, pods: 0, deployments: 0, events: 0 } };
+const initial: LiveState = {
+  connected: false,
+  ticks: { nodes: 0, pods: 0, deployments: 0, events: 0, jobs: 0, volumes: 0 },
+};
 const LiveContext = createContext<LiveState>(initial);
 
 /**
@@ -17,7 +32,13 @@ const LiveContext = createContext<LiveState>(initial);
  * "these kinds changed" hints; views then re-fetch their data. EventSource
  * reconnects by itself if the connection drops.
  */
-export function LiveProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+export function LiveProvider({
+  enabled,
+  children,
+}: {
+  enabled: boolean;
+  children: ReactNode;
+}) {
   const [state, setState] = useState<LiveState>(initial);
 
   useEffect(() => {
@@ -28,7 +49,9 @@ export function LiveProvider({ enabled, children }: { enabled: boolean; children
     es.addEventListener("change", (e) => {
       let kinds: LiveKind[] = [];
       try {
-        kinds = (JSON.parse((e as MessageEvent<string>).data) as { kinds: LiveKind[] }).kinds;
+        kinds = (
+          JSON.parse((e as MessageEvent<string>).data) as { kinds: LiveKind[] }
+        ).kinds;
       } catch {
         return;
       }

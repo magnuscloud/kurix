@@ -5,7 +5,17 @@ import { api } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useChanged } from "../lib/useChanged";
 
-function Stat({ label, value, detail, tone }: { label: string; value: number | string; detail?: string; tone?: string }) {
+function Stat({
+  label,
+  value,
+  detail,
+  tone,
+}: {
+  label: string;
+  value: number | string;
+  detail?: string;
+  tone?: string;
+}) {
   return (
     <div className={`stat ${tone ?? ""}`}>
       <span className="stat-label">{label}</span>
@@ -16,21 +26,106 @@ function Stat({ label, value, detail, tone }: { label: string; value: number | s
 }
 
 export function Overview() {
-  const { data: h, error, loading, refreshedAt, reload } = useApi((s) => api.health(s), [], 30_000, ["nodes", "pods", "deployments"]);
-  const changedFindings = useChanged(h?.findings, (f) => `${f.kind}/${f.name}`, (f) => `${f.severity}|${f.message}`);
-  const changedNs = useChanged(h?.namespaces, (n) => n.name, (n) => `${n.status}|${n.unhealthyPods}|${n.pods}`);
+  const {
+    data: h,
+    error,
+    loading,
+    refreshedAt,
+    reload,
+  } = useApi((s) => api.health(s), [], 30_000, [
+    "nodes",
+    "pods",
+    "deployments",
+    "jobs",
+    "volumes",
+  ]);
+  const changedFindings = useChanged(
+    h?.findings,
+    (f) => `${f.kind}/${f.name}`,
+    (f) => `${f.severity}|${f.message}`,
+  );
+  const changedNs = useChanged(
+    h?.namespaces,
+    (n) => n.name,
+    (n) => `${n.status}|${n.unhealthyPods}|${n.pods}`,
+  );
 
   return (
-    <Page title="Cluster health" subtitle={h ? `${h.context} · ${h.server}` : undefined} loading={loading} error={error} refreshedAt={refreshedAt} onRefresh={reload}>
+    <Page
+      title="Cluster health"
+      subtitle={h ? `${h.context} · ${h.server}` : undefined}
+      loading={loading}
+      error={error}
+      refreshedAt={refreshedAt}
+      onRefresh={reload}
+    >
       {h && (
         <>
           <div className="stats">
-            <Stat label="Overall" value={h.status} tone={`tone-${h.status.toLowerCase()}`} detail={`${h.findings.length} findings`} />
-            <Stat label="Nodes ready" value={`${h.nodes.ready}/${h.nodes.total}`} detail={`${h.nodes.pressure} under pressure · ${h.nodes.cordoned} cordoned`} tone={h.nodes.notReady ? "tone-critical" : undefined} />
-            <Stat label="Pods unhealthy" value={h.pods.unhealthy} detail={`${h.pods.running} running · ${h.pods.pending} pending · ${h.pods.restarts} restarts`} tone={h.pods.unhealthy ? "tone-warning" : undefined} />
-            <Stat label="Deployments available" value={`${h.deployments.available}/${h.deployments.total}`} detail={`${h.deployments.degraded} degraded · ${h.deployments.unavailable} down`} tone={h.deployments.unavailable ? "tone-critical" : h.deployments.degraded ? "tone-warning" : undefined} />
-            <Stat label="Warning events" value={h.warningEvents} tone={h.warningEvents ? "tone-warning" : undefined} />
+            <Stat
+              label="Overall"
+              value={h.status}
+              tone={`tone-${h.status.toLowerCase()}`}
+              detail={`${h.findings.length} findings`}
+            />
+            <Stat
+              label="Nodes ready"
+              value={`${h.nodes.ready}/${h.nodes.total}`}
+              detail={`${h.nodes.pressure} under pressure · ${h.nodes.cordoned} cordoned`}
+              tone={h.nodes.notReady ? "tone-critical" : undefined}
+            />
+            <Stat
+              label="Pods unhealthy"
+              value={h.pods.unhealthy}
+              detail={`${h.pods.running} running · ${h.pods.pending} pending · ${h.pods.restarts} restarts`}
+              tone={h.pods.unhealthy ? "tone-warning" : undefined}
+            />
+            <Stat
+              label="Deployments available"
+              value={`${h.deployments.available}/${h.deployments.total}`}
+              detail={`${h.deployments.degraded} degraded · ${h.deployments.unavailable} down`}
+              tone={
+                h.deployments.unavailable
+                  ? "tone-critical"
+                  : h.deployments.degraded
+                    ? "tone-warning"
+                    : undefined
+              }
+            />
+            {h.jobs && h.jobs.total + h.jobs.cronJobs > 0 && (
+              <Stat
+                label="Jobs failed"
+                value={h.jobs.failed}
+                detail={`${h.jobs.active} active · ${h.jobs.succeeded} done · ${h.jobs.cronJobs} CronJobs`}
+                tone={h.jobs.failed ? "tone-warning" : undefined}
+              />
+            )}
+            {h.volumes && h.volumes.total > 0 && (
+              <Stat
+                label="Volume claims bound"
+                value={`${h.volumes.bound}/${h.volumes.total}`}
+                detail={`${h.volumes.pending} pending · ${h.volumes.lost} lost`}
+                tone={
+                  h.volumes.lost
+                    ? "tone-critical"
+                    : h.volumes.pending
+                      ? "tone-warning"
+                      : undefined
+                }
+              />
+            )}
+            <Stat
+              label="Warning events"
+              value={h.warningEvents}
+              tone={h.warningEvents ? "tone-warning" : undefined}
+            />
           </div>
+          {h.unreadable && h.unreadable.length > 0 && (
+            <div className="alert" role="note">
+              Kurix may not read <strong>{h.unreadable.join(", ")}</strong> with
+              these credentials, so they are not assessed.
+            </div>
+          )}
 
           <div className="grid-2">
             <div className="card">
@@ -48,20 +143,40 @@ export function Overview() {
                   </thead>
                   <tbody>
                     {h.findings.slice(0, 25).map((f, i) => (
-                      <tr key={i} className={changedFindings.has(`${f.kind}/${f.name}`) ? "changed" : ""}>
+                      <tr
+                        key={i}
+                        className={
+                          changedFindings.has(`${f.kind}/${f.name}`)
+                            ? "changed"
+                            : ""
+                        }
+                      >
                         <td>
                           <StatusBadge status={f.severity} />
                         </td>
                         <td>
                           <span className="muted">{f.kind}</span> {f.name}
                         </td>
-                        <td>{f.message}</td>
+                        <td>
+                          {f.message}
+                          {f.evidence && f.evidence.length > 0 && (
+                            <ul className="evidence">
+                              {f.evidence.map((e) => (
+                                <li key={e}>{e}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               )}
-              {h.findings.length > 25 && <p className="muted small">Showing 25 of {h.findings.length}.</p>}
+              {h.findings.length > 25 && (
+                <p className="muted small">
+                  Showing 25 of {h.findings.length}.
+                </p>
+              )}
             </div>
 
             <div className="card">
@@ -78,9 +193,14 @@ export function Overview() {
                 </thead>
                 <tbody>
                   {h.namespaces.map((n) => (
-                    <tr key={n.name} className={changedNs.has(n.name) ? "changed" : ""}>
+                    <tr
+                      key={n.name}
+                      className={changedNs.has(n.name) ? "changed" : ""}
+                    >
                       <td>
-                        <Link to={`/pods?ns=${encodeURIComponent(n.name)}`}>{n.name}</Link>
+                        <Link to={`/pods?ns=${encodeURIComponent(n.name)}`}>
+                          {n.name}
+                        </Link>
                       </td>
                       <td>
                         <StatusBadge status={n.status} />

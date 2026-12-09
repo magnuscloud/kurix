@@ -150,10 +150,10 @@ function build(log) {
   const web = path.join(ROOT, "web");
   if (!fs.existsSync(path.join(web, "node_modules"))) {
     log("Installing UI dependencies (first run only)...\n");
-    run("npm", ["ci", "--no-audit", "--no-fund"], web);
+    run("npm", ["ci", "--no-audit", "--no-fund", "--no-update-notifier"], web);
   }
   log("Building the web UI...\n");
-  run("npm", ["run", "--silent", "build"], web);
+  run("npm", ["run", "--silent", "--no-update-notifier", "build"], web);
   log("Building the engine...\n");
   const pkg = "github.com/magnuscloud/kurix/internal/version";
   const ldflags = `-s -w -X ${pkg}.Version=${gitDescribe()} -X ${pkg}.Date=${new Date().toISOString()}`;
@@ -174,7 +174,8 @@ function parseUiArgs(args) {
   const out = { port: DEFAULT_PORT, browser: true, verbose: false, passthrough: [] };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === "--no-browser" || a === "--no-open") out.browser = false;
+    if (a === "--help" || a === "-h") return { help: true };
+    else if (a === "--no-browser" || a === "--no-open") out.browser = false;
     else if (a === "--port") out.port = Number(args[++i]);
     else if (a.startsWith("--port=")) out.port = Number(a.slice(7));
     else if (a === "--demo") out.passthrough.push(a);
@@ -241,6 +242,7 @@ function openBrowser(url) {
 
 async function ui(args, log, err) {
   const opts = parseUiArgs(args);
+  if (opts.help) { log(USAGE); return 0; }
   if (opts.error) { err(`${opts.error}\nusage: node kurix.cjs ui [--port ${DEFAULT_PORT}] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>] [--verbose]\n`); return 2; }
   if (!(await portFree(opts.port))) { err(`Port ${opts.port} is in use. Pick another with --port, e.g. node kurix.cjs ui --port ${opts.port + 1}\n`); return 1; }
   ensureBuilt(log);

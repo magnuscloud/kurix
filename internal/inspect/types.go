@@ -38,8 +38,31 @@ type ClusterHealth struct {
 	Pods          PodSummary        `json:"pods"`
 	Deployments   DeploymentSummary `json:"deployments"`
 	Namespaces    []NamespaceHealth `json:"namespaces"`
+	Jobs          JobSummary        `json:"jobs"`
+	Volumes       VolumeSummary     `json:"volumes"`
 	WarningEvents int               `json:"warningEvents"`
 	Findings      []Finding         `json:"findings"`
+	// Unreadable lists what Kurix had no permission to read (RBAC); the
+	// rest of the assessment still ran.
+	Unreadable []string `json:"unreadable,omitempty"`
+}
+
+// JobSummary counts Jobs and CronJobs.
+type JobSummary struct {
+	Total             int `json:"total"`
+	Active            int `json:"active"`
+	Succeeded         int `json:"succeeded"`
+	Failed            int `json:"failed"`
+	CronJobs          int `json:"cronJobs"`
+	SuspendedCronJobs int `json:"suspendedCronJobs"`
+}
+
+// VolumeSummary counts PersistentVolumeClaims.
+type VolumeSummary struct {
+	Total   int `json:"total"`
+	Bound   int `json:"bound"`
+	Pending int `json:"pending"`
+	Lost    int `json:"lost"`
 }
 
 // Finding is a single observation that explains why something is not
@@ -49,6 +72,12 @@ type Finding struct {
 	Kind     string `json:"kind"`
 	Name     string `json:"name"`
 	Message  string `json:"message"`
+	// Reason is the short machine reason (CrashLoopBackOff, OOMKilled,
+	// Unschedulable, BackoffLimitExceeded, ProvisioningFailed, ...).
+	Reason string `json:"reason,omitempty"`
+	// Evidence is what the finding is based on: the object's recent
+	// Warning events, newest first ("Reason (×count): message").
+	Evidence []string `json:"evidence,omitempty"`
 }
 
 type NodeSummary struct {
@@ -106,14 +135,31 @@ type NodeInfo struct {
 	CreatedAt      time.Time         `json:"createdAt"`
 }
 
+// JobInfo describes a Job (used for health; failed Job pods roll up here).
+type JobInfo struct {
+	Namespace string    `json:"namespace"`
+	Name      string    `json:"name"`
+	Status    Status    `json:"status"`
+	CronJob   string    `json:"cronJob,omitempty"`
+	Active    int32     `json:"active"`
+	Succeeded int32     `json:"succeeded"`
+	Failed    int32     `json:"failed"`
+	Complete  bool      `json:"complete"`
+	Reason    string    `json:"reason,omitempty"`
+	Message   string    `json:"message,omitempty"`
+	Suspended bool      `json:"suspended,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 // PodInfo describes a single pod.
 type PodInfo struct {
 	Namespace  string          `json:"namespace"`
 	Name       string          `json:"name"`
 	Status     Status          `json:"status"`
 	Phase      string          `json:"phase"`
-	Reason     string          `json:"reason"` // most relevant waiting/terminated reason, e.g. CrashLoopBackOff
-	Ready      string          `json:"ready"`  // "1/2"
+	Reason     string          `json:"reason"`            // most relevant waiting/terminated reason, e.g. CrashLoopBackOff
+	Message    string          `json:"message,omitempty"` // why, in words: exit code, image, scheduling reason
+	Ready      string          `json:"ready"`             // "1/2", or "-" once the pod has completed
 	Restarts   int             `json:"restarts"`
 	Node       string          `json:"node"`
 	PodIP      string          `json:"podIP"`
@@ -130,6 +176,9 @@ type ContainerInfo struct {
 	Reason       string `json:"reason,omitempty"`
 	RestartCount int    `json:"restartCount"`
 	LastReason   string `json:"lastTerminationReason,omitempty"`
+	ExitCode     *int32 `json:"exitCode,omitempty"` // current or last termination
+	Message      string `json:"message,omitempty"`  // waiting/terminated message from the kubelet
+	MemoryLimit  string `json:"memoryLimit,omitempty"`
 }
 
 // DeploymentInfo describes a single deployment.

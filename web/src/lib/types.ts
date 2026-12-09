@@ -7,6 +7,9 @@ export interface Finding {
   kind: string;
   name: string;
   message: string;
+  reason?: string;
+  /** Recent Warning events for the object, newest first. */
+  evidence?: string[];
 }
 
 export interface NamespaceHealth {
@@ -36,8 +39,12 @@ export interface ClusterHealth {
   };
   deployments: { total: number; available: number; degraded: number; unavailable: number };
   namespaces: NamespaceHealth[];
+  jobs?: { total: number; active: number; succeeded: number; failed: number; cronJobs: number; suspendedCronJobs: number };
+  volumes?: { total: number; bound: number; pending: number; lost: number };
   warningEvents: number;
   findings: Finding[];
+  /** Resources Kurix had no permission to read; not assessed. */
+  unreadable?: string[];
 }
 
 export interface NodeInfo {
@@ -74,6 +81,8 @@ export interface PodInfo {
   status: Status;
   phase: string;
   reason: string;
+  /** Why, in words: exit code, image, scheduling reason. */
+  message?: string;
   ready: string;
   restarts: number;
   node: string;

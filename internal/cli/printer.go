@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -79,7 +80,17 @@ func printHealth(p *printer, h *inspect.ClusterHealth) {
 		h.Pods.Total, h.Pods.Running, h.Pods.Pending, h.Pods.Failed, h.Pods.Unhealthy, h.Pods.Restarts)
 	fmt.Fprintf(p.tw, "Deployments:\t%d total, %d available, %d degraded, %d unavailable\n",
 		h.Deployments.Total, h.Deployments.Available, h.Deployments.Degraded, h.Deployments.Unavailable)
+	if h.Jobs.Total+h.Jobs.CronJobs > 0 {
+		fmt.Fprintf(p.tw, "Jobs:\t%d total, %d active, %d succeeded, %d failed; %d CronJobs (%d suspended)\n",
+			h.Jobs.Total, h.Jobs.Active, h.Jobs.Succeeded, h.Jobs.Failed, h.Jobs.CronJobs, h.Jobs.SuspendedCronJobs)
+	}
+	if h.Volumes.Total > 0 {
+		fmt.Fprintf(p.tw, "Volume claims:\t%d total, %d bound, %d pending, %d lost\n", h.Volumes.Total, h.Volumes.Bound, h.Volumes.Pending, h.Volumes.Lost)
+	}
 	fmt.Fprintf(p.tw, "Warning events:\t%d\n", h.WarningEvents)
+	if len(h.Unreadable) > 0 {
+		fmt.Fprintf(p.tw, "Not readable:\t%s (no permission; not assessed)\n", strings.Join(h.Unreadable, ", "))
+	}
 	p.row()
 
 	p.row("NAMESPACE", "STATUS", "PODS", "UNHEALTHY PODS", "DEPLOYMENTS", "UNAVAILABLE")
@@ -91,7 +102,10 @@ func printHealth(p *printer, h *inspect.ClusterHealth) {
 		p.row()
 		p.row("SEVERITY", "KIND", "NAME", "FINDING")
 		for _, f := range h.Findings {
-			p.row(f.Severity, f.Kind, dash(f.Name), f.Message)
+			p.row(f.Severity, f.Kind, dash(f.Name), truncate(f.Message, 160))
+			if len(f.Evidence) > 0 {
+				p.row("", "", "", "  event: "+truncate(f.Evidence[0], 150))
+			}
 		}
 	}
 }

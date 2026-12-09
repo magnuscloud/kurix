@@ -1,5 +1,9 @@
 import { Fragment, useState } from "react";
-import { NamespaceSelect, SearchBox, useNamespace } from "../components/Filters";
+import {
+  NamespaceSelect,
+  SearchBox,
+  useNamespace,
+} from "../components/Filters";
 import { Empty, Page } from "../components/Page";
 import { StatusBadge } from "../components/StatusBadge";
 import { api } from "../lib/api";
@@ -12,11 +16,22 @@ export function Pods() {
   const [q, setQ] = useState("");
   const [unhealthyOnly, setUnhealthyOnly] = useState(false);
   const [open, setOpen] = useState<string>();
-  const { data, error, loading, refreshedAt, reload } = useApi((s) => api.pods(ns, s), [ns], 30_000, ["pods"]);
-  const changed = useChanged(data, (p) => `${p.namespace}/${p.name}`, (p) => `${p.status}|${p.phase}|${p.reason}|${p.ready}|${p.restarts}`);
+  const { data, error, loading, refreshedAt, reload } = useApi(
+    (s) => api.pods(ns, s),
+    [ns],
+    30_000,
+    ["pods"],
+  );
+  const changed = useChanged(
+    data,
+    (p) => `${p.namespace}/${p.name}`,
+    (p) => `${p.status}|${p.phase}|${p.reason}|${p.ready}|${p.restarts}`,
+  );
 
   const rows = (data ?? []).filter(
-    (p) => (!unhealthyOnly || p.status !== "Healthy") && matches(q, p.name, p.namespace, p.reason, p.node, p.owner),
+    (p) =>
+      (!unhealthyOnly || p.status !== "Healthy") &&
+      matches(q, p.name, p.namespace, p.reason, p.node, p.owner),
   );
 
   return (
@@ -32,7 +47,12 @@ export function Pods() {
           <NamespaceSelect />
           <SearchBox value={q} onChange={setQ} />
           <label className="check">
-            <input type="checkbox" checked={unhealthyOnly} onChange={(e) => setUnhealthyOnly(e.target.checked)} /> Unhealthy only
+            <input
+              type="checkbox"
+              checked={unhealthyOnly}
+              onChange={(e) => setUnhealthyOnly(e.target.checked)}
+            />{" "}
+            Unhealthy only
           </label>
         </>
       }
@@ -59,13 +79,18 @@ export function Pods() {
                 const key = `${p.namespace}/${p.name}`;
                 return (
                   <Fragment key={key}>
-                    <tr className={`clickable${changed.has(key) ? " changed" : ""}`} onClick={() => setOpen(open === key ? undefined : key)}>
+                    <tr
+                      className={`clickable${changed.has(key) ? " changed" : ""}`}
+                      onClick={() => setOpen(open === key ? undefined : key)}
+                    >
                       <td>{p.namespace}</td>
                       <td className="mono">{p.name}</td>
                       <td>
                         <StatusBadge status={p.status} label={p.phase} />
                       </td>
-                      <td>{p.reason || <span className="muted">-</span>}</td>
+                      <td title={p.message}>
+                        {p.reason || <span className="muted">-</span>}
+                      </td>
                       <td className="num">{p.ready}</td>
                       <td className="num">{p.restarts}</td>
                       <td className="mono">{p.node || "-"}</td>
@@ -76,10 +101,12 @@ export function Pods() {
                         <td colSpan={8}>
                           <div className="detail-grid">
                             <div>
-                              <span className="muted">Owner</span> {p.owner || "-"}
+                              <span className="muted">Owner</span>{" "}
+                              {p.owner || "-"}
                             </div>
                             <div>
-                              <span className="muted">Pod IP</span> {p.podIP || "-"}
+                              <span className="muted">Pod IP</span>{" "}
+                              {p.podIP || "-"}
                             </div>
                           </div>
                           <table className="inner">

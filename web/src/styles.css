@@ -177,3 +177,5 @@ tr.notes td { border-top: none; padding-top: 0; }
 .connecting { display: flex; align-items: center; gap: 10px; }
 .spinner { width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: kx-spin 0.8s linear infinite; flex: none; }
 @keyframes kx-spin { to { transform: rotate(360deg); } }
+.evidence { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--muted, #64748b); }
+.evidence li { margin: 1px 0; word-break: break-word; }

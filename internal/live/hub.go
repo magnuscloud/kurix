@@ -23,6 +23,8 @@ const (
 	KindPods        = "pods"
 	KindDeployments = "deployments"
 	KindEvents      = "events"
+	KindJobs        = "jobs" // Jobs and CronJobs
+	KindVolumes     = "volumes"
 )
 
 // Change lists the kinds that changed since the previous notification.
@@ -39,6 +41,7 @@ type Hub struct {
 	subs    map[chan Change]struct{}
 	pending map[string]bool
 	timer   *time.Timer
+	last    time.Time // last flush
 }
 
 // Start begins watching the cluster until ctx is cancelled. Changes are
@@ -53,7 +56,12 @@ func Start(ctx context.Context, cs kubernetes.Interface, log *slog.Logger) *Hub 
 // New returns a Hub with the default debounce that is not watching a
 // cluster yet. Call Watch for each cluster Kurix connects to; subscribers
 // stay subscribed across cluster switches.
-func New(log *slog.Logger) *Hub { return newHub(500*time.Millisecond, log) }
+func New(log *slog.Logger) *Hub { return newHub(100*time.Millisecond, log) }
+
+// minGap spaces notifications during a burst (a rollout), so clients
+// refetch at most a few times a second while a single change still
+// arrives about 100 ms after it happened.
+const minGap = 400 * time.Millisecond
 
 // Watch feeds the hub from a cluster's informers until ctx is cancelled.
 func (h *Hub) Watch(ctx context.Context, cs kubernetes.Interface) {
@@ -91,11 +99,14 @@ func (h *Hub) Attach(f informers.SharedInformerFactory, active func() bool) {
 	watch(f.Core().V1().Pods().Informer(), KindPods)
 	watch(f.Apps().V1().Deployments().Informer(), KindDeployments)
 	watch(f.Core().V1().Events().Informer(), KindEvents)
+	watch(f.Batch().V1().Jobs().Informer(), KindJobs)
+	watch(f.Batch().V1().CronJobs().Informer(), KindJobs)
+	watch(f.Core().V1().PersistentVolumeClaims().Informer(), KindVolumes)
 }
 
 // AllKinds are every kind the hub reports; notify them all after a switch
 // to another cluster so every view reloads.
-var AllKinds = []string{KindDeployments, KindEvents, KindNodes, KindPods}
+var AllKinds = []string{KindDeployments, KindEvents, KindJobs, KindNodes, KindPods, KindVolumes}
 
 // NewHub returns a Hub that is not attached to a cluster; call Notify to
 // publish changes. Useful in tests.
@@ -133,7 +144,11 @@ func (h *Hub) mark(kind string) {
 	defer h.mu.Unlock()
 	h.pending[kind] = true
 	if h.timer == nil {
-		h.timer = time.AfterFunc(h.debounce, h.flush)
+		wait := h.debounce
+		if gap := minGap - time.Since(h.last); gap > wait && !h.last.IsZero() && h.debounce < minGap {
+			wait = gap
+		}
+		h.timer = time.AfterFunc(wait, h.flush)
 	}
 }
 
@@ -141,6 +156,7 @@ func (h *Hub) flush() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.timer = nil
+	h.last = time.Now()
 	c := Change{Kinds: make([]string, 0, len(h.pending))}
 	for k := range h.pending {
 		c.Kinds = append(c.Kinds, k)

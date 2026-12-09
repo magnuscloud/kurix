@@ -5,11 +5,13 @@ import (
 	"sync"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/informers"
 	appslisters "k8s.io/client-go/listers/apps/v1"
+	batchlisters "k8s.io/client-go/listers/batch/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 )
@@ -23,6 +25,9 @@ type cached struct {
 	pods   corelisters.PodLister
 	deps   appslisters.DeploymentLister
 	events corelisters.EventLister
+	jobs   batchlisters.JobLister
+	crons  batchlisters.CronJobLister
+	pvcs   corelisters.PersistentVolumeClaimLister
 	synced map[string]cache.InformerSynced
 }
 
@@ -31,11 +36,14 @@ type cached struct {
 func (in *Inspector) UseInformers(f informers.SharedInformerFactory) *Inspector {
 	n, p := f.Core().V1().Nodes(), f.Core().V1().Pods()
 	d, e := f.Apps().V1().Deployments(), f.Core().V1().Events()
+	j, cj, pvc := f.Batch().V1().Jobs(), f.Batch().V1().CronJobs(), f.Core().V1().PersistentVolumeClaims()
 	in.cache = &cached{
 		nodes: n.Lister(), pods: p.Lister(), deps: d.Lister(), events: e.Lister(),
+		jobs: j.Lister(), crons: cj.Lister(), pvcs: pvc.Lister(),
 		synced: map[string]cache.InformerSynced{
 			"nodes": n.Informer().HasSynced, "pods": p.Informer().HasSynced,
 			"deployments": d.Informer().HasSynced, "events": e.Informer().HasSynced,
+			"jobs": j.Informer().HasSynced, "cronjobs": cj.Informer().HasSynced, "pvcs": pvc.Informer().HasSynced,
 		},
 	}
 	return in
@@ -105,6 +113,42 @@ func (in *Inspector) listEvents(ctx context.Context, ns string, warningOnly bool
 		opts.FieldSelector = "type=" + corev1.EventTypeWarning
 	}
 	r, err := in.cs.CoreV1().Events(ns).List(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return r.Items, nil
+}
+
+func (in *Inspector) listJobs(ctx context.Context) ([]batchv1.Job, error) {
+	if in.fromCache("jobs") {
+		l, err := in.cache.jobs.List(labels.Everything())
+		return derefAll(l), err
+	}
+	r, err := in.cs.BatchV1().Jobs("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return r.Items, nil
+}
+
+func (in *Inspector) listCronJobs(ctx context.Context) ([]batchv1.CronJob, error) {
+	if in.fromCache("cronjobs") {
+		l, err := in.cache.crons.List(labels.Everything())
+		return derefAll(l), err
+	}
+	r, err := in.cs.BatchV1().CronJobs("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return r.Items, nil
+}
+
+func (in *Inspector) listPVCs(ctx context.Context) ([]corev1.PersistentVolumeClaim, error) {
+	if in.fromCache("pvcs") {
+		l, err := in.cache.pvcs.List(labels.Everything())
+		return derefAll(l), err
+	}
+	r, err := in.cs.CoreV1().PersistentVolumeClaims("").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}

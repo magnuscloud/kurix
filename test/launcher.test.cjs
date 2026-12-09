@@ -11,6 +11,8 @@ const { parseUiArgs, needsBuild, npmCommand, DEFAULT_PORT } = require("../kurix.
 test("ui defaults", () => {
   assert.deepStrictEqual(parseUiArgs([]), { port: DEFAULT_PORT, browser: true, verbose: false, passthrough: [] });
   assert.strictEqual(parseUiArgs(["--verbose"]).verbose, true);
+  assert.deepStrictEqual(parseUiArgs(["--help"]), { help: true });
+  assert.deepStrictEqual(parseUiArgs(["--no-browser", "-h"]), { help: true });
 });
 
 test("ui options", () => {
