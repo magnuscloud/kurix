@@ -108,14 +108,14 @@ See [docs/architecture.md](docs/architecture.md) for the code layout and design 
 `kurix.cjs` is a single file with no npm packages, in the same style as Wayfinder's `wayfinder.cjs`. It builds `bin/kurix` when it is missing or older than the source, then runs it.
 
 ```bash
-node kurix.cjs ui [--port 9100] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>]
+node kurix.cjs ui [--port 9100] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>] [--verbose]
 node kurix.cjs health                 # any engine command is passed through
 node kurix.cjs pods -n payments --unhealthy
 node kurix.cjs build [--force]
 node kurix.cjs help
 ```
 
-The default port is 9100, so Kurix and Wayfinder (9000) can run side by side.
+The default port is 9100, so Kurix and Wayfinder (9000) can run side by side. The terminal stays quiet apart from the URL and real errors; add `--verbose` to log every API request and cluster error.
 
 ### Build with make
 

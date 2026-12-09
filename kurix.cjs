@@ -4,7 +4,7 @@
  *
  * One file, no npm packages. Needs Node.js 18 or later.
  *
- *   node kurix.cjs ui [--port 9100] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>]
+ *   node kurix.cjs ui [--port 9100] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>] [--verbose]
  *   node kurix.cjs build [--force]
  *   node kurix.cjs <kurix command> [flags]      e.g. health, nodes, pods -n app, events -w
  *   node kurix.cjs version
@@ -34,9 +34,10 @@ Usage:
   node kurix.cjs <command> [arguments]
 
 Commands:
-  ui [--port ${DEFAULT_PORT}] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>]
+  ui [--port ${DEFAULT_PORT}] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>] [--verbose]
                          Start the web UI on 127.0.0.1 and open it in your browser
                          --demo uses a built-in sample cluster (no cluster needed)
+                         --verbose logs every request and cluster error to the terminal
   build [--force]        Build bin/kurix (UI + engine); runs automatically when needed
   health                 Cluster health assessment with findings
   nodes                  Nodes: readiness, pressure, capacity
@@ -156,13 +157,14 @@ function ensureBuilt(log, force = false) {
 
 /** Parses `ui` arguments. Returns { port, browser, passthrough } or { error }. */
 function parseUiArgs(args) {
-  const out = { port: DEFAULT_PORT, browser: true, passthrough: [] };
+  const out = { port: DEFAULT_PORT, browser: true, verbose: false, passthrough: [] };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--no-browser" || a === "--no-open") out.browser = false;
     else if (a === "--port") out.port = Number(args[++i]);
     else if (a.startsWith("--port=")) out.port = Number(a.slice(7));
     else if (a === "--demo") out.passthrough.push(a);
+    else if (a === "--verbose" || a === "-v") out.verbose = true;
     else if (a === "--context" || a === "--kubeconfig") {
       if (i + 1 >= args.length) return { error: `${a} needs a value` };
       out.passthrough.push(a, args[++i]);
@@ -225,12 +227,12 @@ function openBrowser(url) {
 
 async function ui(args, log, err) {
   const opts = parseUiArgs(args);
-  if (opts.error) { err(`${opts.error}\nusage: node kurix.cjs ui [--port ${DEFAULT_PORT}] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>]\n`); return 2; }
+  if (opts.error) { err(`${opts.error}\nusage: node kurix.cjs ui [--port ${DEFAULT_PORT}] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>] [--verbose]\n`); return 2; }
   if (!(await portFree(opts.port))) { err(`Port ${opts.port} is in use. Pick another with --port, e.g. node kurix.cjs ui --port ${opts.port + 1}\n`); return 1; }
   ensureBuilt(log);
 
   const url = `http://127.0.0.1:${opts.port}/`;
-  const child = childProcess.spawn(BINARY, [...opts.passthrough, "serve", "--addr", `127.0.0.1:${opts.port}`], { stdio: "inherit" });
+  const child = childProcess.spawn(BINARY, [...opts.passthrough, "serve", "--addr", `127.0.0.1:${opts.port}`, ...(opts.verbose ? ["--verbose"] : [])], { stdio: "inherit" });
   const stop = () => { if (!child.killed) child.kill("SIGTERM"); };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);

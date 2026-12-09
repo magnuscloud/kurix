@@ -9,7 +9,8 @@ const path = require("node:path");
 const { parseUiArgs, needsBuild, npmCommand, DEFAULT_PORT } = require("../kurix.cjs");
 
 test("ui defaults", () => {
-  assert.deepStrictEqual(parseUiArgs([]), { port: DEFAULT_PORT, browser: true, passthrough: [] });
+  assert.deepStrictEqual(parseUiArgs([]), { port: DEFAULT_PORT, browser: true, verbose: false, passthrough: [] });
+  assert.strictEqual(parseUiArgs(["--verbose"]).verbose, true);
 });
 
 test("ui options", () => {

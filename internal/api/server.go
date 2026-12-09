@@ -179,7 +179,7 @@ func respond(w http.ResponseWriter, log *slog.Logger, fn func() (any, error)) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error(), "code": "no_cluster"})
 			return
 		}
-		log.Error("engine error", "err", err)
+		log.Info("engine error", "err", err)
 		status := http.StatusBadGateway
 		if errors.Is(err, context.DeadlineExceeded) {
 			status = http.StatusGatewayTimeout
