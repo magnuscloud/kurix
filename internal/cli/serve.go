@@ -15,7 +15,9 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/magnuscloud/kurix/internal/api"
+	"github.com/magnuscloud/kurix/internal/demo"
 	"github.com/magnuscloud/kurix/internal/inspect"
+	"github.com/magnuscloud/kurix/internal/live"
 	"github.com/magnuscloud/kurix/web"
 )
 
@@ -38,23 +40,34 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 				klog.LogToStderr(false)
 			}
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
 			// Start even without a cluster, so the UI can explain how to
 			// connect one instead of the process exiting.
 			var engine api.Inspector
-			if in, err := g.inspector(); err != nil {
+			var hub *live.Hub
+			if c, err := g.connect(); err != nil {
 				log.Info("no cluster connected; the UI will show how to connect one", "err", err)
 				engine = inspect.Unavailable{Reason: err}
 			} else {
-				engine = in
+				engine = inspect.New(c.Clientset, c.ContextName, c.Host)
+				// Watch the cluster so the UI updates as soon as something changes.
+				hub = live.Start(ctx, c.Clientset, log)
+				if g.demo {
+					go demo.Simulate(ctx, c.Clientset)
+				}
+			}
+			server := api.NewServer(engine, web.FS(), log)
+			if hub != nil {
+				server.WithLive(hub)
 			}
 			srv := &http.Server{
 				Addr:              addr,
-				Handler:           api.NewServer(engine, web.FS(), log).Handler(),
+				Handler:           server.Handler(),
 				ReadHeaderTimeout: 10 * time.Second,
 			}
 
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
 			errc := make(chan error, 1)
 			go func() {
 				log.Info("Kurix listening (read-only)", "addr", addr)

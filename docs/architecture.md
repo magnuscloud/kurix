@@ -33,6 +33,10 @@ A namespace takes the worst status of its pods and deployments; the cluster take
 - Each request gets a 30-second timeout; engine errors map to `502`, timeouts to `504`.
 - Unknown `/api/*` paths return JSON `404`; other paths fall back to the SPA's `index.html`.
 
+## Live updates (`internal/live`)
+
+`kurix serve` starts shared informers for nodes, pods, deployments and events. Their handlers record which kinds changed; a 500 ms debounce turns bursts (such as a rollout) into one notification. `GET /api/v1/watch` streams these as Server-Sent Events (`event: change`, `data: {"kinds":["pods"]}`) with a heartbeat every 20 s. The stream carries no cluster data: views re-fetch through the normal read endpoints, so there is one code path for what the UI shows. The UI subscribes once (`web/src/lib/live.tsx`), re-fetches views whose kinds changed, highlights rows whose status signature changed, and falls back to polling when the stream is down.
+
 ## Cluster access (`internal/kube`)
 
 Standard kubeconfig loading rules (`--kubeconfig`, `$KUBECONFIG`, `~/.kube/config`) with an optional `--context`, falling back to the in-cluster service account. Client-side rate limits (20 QPS, burst 40) keep Kurix from adding load to a cluster that may already be struggling.

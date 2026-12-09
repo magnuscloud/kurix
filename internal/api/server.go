@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/magnuscloud/kurix/internal/inspect"
+	"github.com/magnuscloud/kurix/internal/live"
 	"github.com/magnuscloud/kurix/internal/version"
 )
 
@@ -33,6 +34,7 @@ type Server struct {
 	ui      fs.FS // may be nil when the UI was not built
 	log     *slog.Logger
 	timeout time.Duration
+	live    *live.Hub // nil when live updates are off
 }
 
 // NewServer returns a Server. ui may be nil.
@@ -56,6 +58,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/pods", s.pods)
 	mux.HandleFunc("GET /api/v1/deployments", s.deployments)
 	mux.HandleFunc("GET /api/v1/events", s.events)
+	mux.HandleFunc("GET /api/v1/watch", s.watch)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("unknown API endpoint"))
 	})
@@ -92,6 +95,9 @@ type statusRecorder struct {
 	status int
 }
 
+// Unwrap lets http.ResponseController reach Flush on the real writer (SSE).
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
@@ -119,6 +125,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 		"commit":    version.Commit,
 		"readOnly":  true,
 		"connected": true,
+		"live":      s.live != nil,
 	}
 	if u, ok := s.insp.(inspect.Unavailable); ok {
 		body["connected"] = false

@@ -113,5 +113,6 @@ export interface Info {
   version: string;
   readOnly: boolean;
   connected: boolean;
+  live?: boolean;
   connectionError?: string;
 }

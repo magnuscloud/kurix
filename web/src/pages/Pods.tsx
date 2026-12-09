@@ -5,13 +5,15 @@ import { StatusBadge } from "../components/StatusBadge";
 import { api } from "../lib/api";
 import { age, matches } from "../lib/format";
 import { useApi } from "../lib/useApi";
+import { useChanged } from "../lib/useChanged";
 
 export function Pods() {
   const [ns] = useNamespace();
   const [q, setQ] = useState("");
   const [unhealthyOnly, setUnhealthyOnly] = useState(false);
   const [open, setOpen] = useState<string>();
-  const { data, error, loading, refreshedAt, reload } = useApi((s) => api.pods(ns, s), [ns]);
+  const { data, error, loading, refreshedAt, reload } = useApi((s) => api.pods(ns, s), [ns], 30_000, ["pods"]);
+  const changed = useChanged(data, (p) => `${p.namespace}/${p.name}`, (p) => `${p.status}|${p.phase}|${p.reason}|${p.ready}|${p.restarts}`);
 
   const rows = (data ?? []).filter(
     (p) => (!unhealthyOnly || p.status !== "Healthy") && matches(q, p.name, p.namespace, p.reason, p.node, p.owner),
@@ -57,7 +59,7 @@ export function Pods() {
                 const key = `${p.namespace}/${p.name}`;
                 return (
                   <Fragment key={key}>
-                    <tr className="clickable" onClick={() => setOpen(open === key ? undefined : key)}>
+                    <tr className={`clickable${changed.has(key) ? " changed" : ""}`} onClick={() => setOpen(open === key ? undefined : key)}>
                       <td>{p.namespace}</td>
                       <td className="mono">{p.name}</td>
                       <td>

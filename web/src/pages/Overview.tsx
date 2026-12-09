@@ -3,6 +3,7 @@ import { Empty, Page } from "../components/Page";
 import { StatusBadge } from "../components/StatusBadge";
 import { api } from "../lib/api";
 import { useApi } from "../lib/useApi";
+import { useChanged } from "../lib/useChanged";
 
 function Stat({ label, value, detail, tone }: { label: string; value: number | string; detail?: string; tone?: string }) {
   return (
@@ -15,7 +16,9 @@ function Stat({ label, value, detail, tone }: { label: string; value: number | s
 }
 
 export function Overview() {
-  const { data: h, error, loading, refreshedAt, reload } = useApi((s) => api.health(s), []);
+  const { data: h, error, loading, refreshedAt, reload } = useApi((s) => api.health(s), [], 30_000, ["nodes", "pods", "deployments"]);
+  const changedFindings = useChanged(h?.findings, (f) => `${f.kind}/${f.name}`, (f) => `${f.severity}|${f.message}`);
+  const changedNs = useChanged(h?.namespaces, (n) => n.name, (n) => `${n.status}|${n.unhealthyPods}|${n.pods}`);
 
   return (
     <Page title="Cluster health" subtitle={h ? `${h.context} · ${h.server}` : undefined} loading={loading} error={error} refreshedAt={refreshedAt} onRefresh={reload}>
@@ -45,7 +48,7 @@ export function Overview() {
                   </thead>
                   <tbody>
                     {h.findings.slice(0, 25).map((f, i) => (
-                      <tr key={i}>
+                      <tr key={i} className={changedFindings.has(`${f.kind}/${f.name}`) ? "changed" : ""}>
                         <td>
                           <StatusBadge status={f.severity} />
                         </td>
@@ -75,7 +78,7 @@ export function Overview() {
                 </thead>
                 <tbody>
                   {h.namespaces.map((n) => (
-                    <tr key={n.name}>
+                    <tr key={n.name} className={changedNs.has(n.name) ? "changed" : ""}>
                       <td>
                         <Link to={`/pods?ns=${encodeURIComponent(n.name)}`}>{n.name}</Link>
                       </td>

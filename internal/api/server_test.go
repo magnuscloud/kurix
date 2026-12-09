@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,8 +9,10 @@ import (
 	"net/http/httptest"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/magnuscloud/kurix/internal/inspect"
+	"github.com/magnuscloud/kurix/internal/live"
 )
 
 type stubInspector struct {
@@ -130,5 +133,52 @@ func TestNotConnected(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &info)
 	if info["connected"] != false || info["connectionError"] != "no kubeconfig" {
 		t.Errorf("info = %v", info)
+	}
+}
+
+func TestWatchStreamsChanges(t *testing.T) {
+	hub := live.NewHub(10 * time.Millisecond)
+	srv := httptest.NewServer(NewServer(&stubInspector{}, nil, nil).WithLive(hub).Handler())
+	defer srv.Close()
+
+	res, err := http.Get(srv.URL + "/api/v1/watch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if ct := res.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("content-type = %q", ct)
+	}
+	lines := make(chan string, 32)
+	go func() {
+		sc := bufio.NewScanner(res.Body)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+	}()
+	// Wait for the connection preamble, then publish a change.
+	for l := range lines {
+		if l == ": connected" {
+			break
+		}
+	}
+	hub.Notify(live.KindPods)
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case l := <-lines:
+			if l == `data: {"kinds":["pods"]}` {
+				return
+			}
+		case <-deadline:
+			t.Fatal("change not streamed")
+		}
+	}
+}
+
+func TestWatchWithoutLive(t *testing.T) {
+	h := NewServer(&stubInspector{}, nil, nil).Handler()
+	if rec := do(t, h, http.MethodGet, "/api/v1/watch"); rec.Code != http.StatusNotImplemented {
+		t.Fatalf("code = %d", rec.Code)
 	}
 }

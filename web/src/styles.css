@@ -101,3 +101,16 @@ table.inner th, table.inner td { padding: 6px 10px; }
 .onboarding h2 { font-size: 15px; margin: 20px 0 6px; }
 .onboarding pre { background: #0f172a; color: #e2e8f0; padding: 12px 14px; border-radius: 6px; overflow-x: auto; font-size: 12.5px; }
 .onboarding code { background: var(--unknown-bg); padding: 1px 5px; border-radius: 4px; }
+
+/* Live updates */
+.live { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; font-weight: 600; color: var(--healthy); }
+.live.off { color: var(--muted); font-weight: 500; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.live:not(.off) .live-dot { animation: live-pulse 1.6s ease-out infinite; box-shadow: 0 0 0 0 rgba(21, 128, 61, .5); }
+@keyframes live-pulse { 70% { box-shadow: 0 0 0 7px rgba(21, 128, 61, 0); } 100% { box-shadow: 0 0 0 0 rgba(21, 128, 61, 0); } }
+tr.changed > td { animation: row-flash 2.5s ease-out; }
+@keyframes row-flash { 0%, 30% { background: #fef9c3; } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .live-dot, tr.changed > td { animation: none !important; }
+  tr.changed > td { background: #fef9c3; }
+}

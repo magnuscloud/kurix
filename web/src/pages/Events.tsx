@@ -5,6 +5,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { api } from "../lib/api";
 import { age, matches } from "../lib/format";
 import { useApi } from "../lib/useApi";
+import { useChanged } from "../lib/useChanged";
 
 export function Events() {
   const [ns] = useNamespace();
@@ -13,7 +14,11 @@ export function Events() {
   const { data, error, loading, refreshedAt, reload } = useApi(
     (s) => api.events({ namespace: ns, warningsOnly, limit: 500 }, s),
     [ns, warningsOnly],
+    30_000,
+    ["events"],
   );
+  const evKey = (e: { namespace: string; reason: string; object: string }) => `${e.namespace}|${e.reason}|${e.object}`;
+  const changed = useChanged(data, evKey, (e) => `${e.count}|${e.lastSeen}`);
   const rows = (data ?? []).filter((e) => matches(q, e.reason, e.object, e.message, e.namespace));
 
   return (
@@ -52,7 +57,7 @@ export function Events() {
             </thead>
             <tbody>
               {rows.map((e, i) => (
-                <tr key={i}>
+                <tr key={i} className={changed.has(evKey(e)) ? "changed" : ""}>
                   <td className="num">{age(e.lastSeen)}</td>
                   <td>
                     <StatusBadge status={e.type === "Warning" ? "Warning" : "Healthy"} label={e.type} />

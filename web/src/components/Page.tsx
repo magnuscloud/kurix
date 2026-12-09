@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useLive } from "../lib/live";
 
 interface PageProps {
   title: string;
@@ -13,6 +14,7 @@ interface PageProps {
 
 /** Common page frame: title bar, refresh control, error banner. */
 export function Page({ title, subtitle, actions, loading, error, refreshedAt, onRefresh, children }: PageProps) {
+  const { connected: live } = useLive();
   return (
     <section className="page">
       <header className="page-header">
@@ -24,12 +26,16 @@ export function Page({ title, subtitle, actions, loading, error, refreshedAt, on
           {actions}
           {onRefresh && (
             <button type="button" className="btn" onClick={onRefresh} disabled={loading}>
-              {loading ? "Refreshing…" : "Refresh"}
+              Refresh
             </button>
           )}
         </div>
       </header>
-      {refreshedAt && <p className="muted small">Updated {refreshedAt.toLocaleTimeString()} · auto-refresh every 30s</p>}
+      {refreshedAt && (
+        <p className="muted small">
+          Updated {refreshedAt.toLocaleTimeString()} · {live ? "live: changes appear as they happen" : "auto-refresh every 30s"}
+        </p>
+      )}
       {error && (
         <div className="alert" role="alert">
           <strong>Could not load data.</strong> {error}

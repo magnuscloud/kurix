@@ -52,7 +52,7 @@ Two principles guide the design:
 
 | Phase | Focus | Deliverables | Status |
 |---|---|---|---|
-| **1 – MVP** | Visibility | Cluster health, nodes, pods, deployments, events (Web UI + CLI, read-only) | ✅ Done |
+| **1 – MVP** | Visibility | Cluster health, nodes, pods, deployments, events with live updates (Web UI + CLI, read-only) | ✅ Done |
 | 1 – Onboarding | Access | AWS SSO sign-in, EKS cluster discovery, private clusters through a bastion | 🚧 In progress |
 | 2 – Diagnostics & RCA | Evidence and cause | CrashLoopBackOff, OOMKilled, Pending, image and probe failures, with log and event correlation; every finding carries its evidence and a probable root cause | Next |
 | 2 – "Explain this" | Early AI | AI summary of findings in plain language, grounded only in the collected evidence (pluggable LLM) | Next |
@@ -157,6 +157,10 @@ kurix version
 
 Global flags: `--kubeconfig`, `--context`, `-o table|json`, `--timeout`, `--demo`.
 
+### Live updates
+
+The UI updates as the cluster changes. The engine watches nodes, pods, deployments and events with client-go informers (one LIST, then WATCH) and tells the browser which kinds changed over a Server-Sent Events stream; the open view re-fetches within about a second, rows whose status changed flash briefly, and a **Live** indicator shows the stream is connected. If the stream is unavailable the UI falls back to refreshing every 30 seconds. Watching needs only the `watch` verb, so Kurix stays read-only. In `--demo` mode the sample cluster changes every few seconds so you can see this in action.
+
 ### REST API
 
 All endpoints are `GET`. Any other method returns `405`.
@@ -169,6 +173,7 @@ All endpoints are `GET`. Any other method returns `405`.
 | `/api/v1/pods?namespace=` | Pods |
 | `/api/v1/deployments?namespace=` | Deployments |
 | `/api/v1/events?namespace=&type=Warning&limit=` | Events, newest first |
+| `/api/v1/watch` | Live change stream (Server-Sent Events): which kinds changed, no cluster data |
 | `/healthz` | Liveness |
 
 ### Run inside a cluster

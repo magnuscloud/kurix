@@ -5,11 +5,13 @@ import { StatusBadge } from "../components/StatusBadge";
 import { api } from "../lib/api";
 import { age, matches } from "../lib/format";
 import { useApi } from "../lib/useApi";
+import { useChanged } from "../lib/useChanged";
 
 export function Deployments() {
   const [ns] = useNamespace();
   const [q, setQ] = useState("");
-  const { data, error, loading, refreshedAt, reload } = useApi((s) => api.deployments(ns, s), [ns]);
+  const { data, error, loading, refreshedAt, reload } = useApi((s) => api.deployments(ns, s), [ns], 30_000, ["deployments"]);
+  const changed = useChanged(data, (d) => `${d.namespace}/${d.name}`, (d) => `${d.status}|${d.ready}|${d.available}|${d.upToDate}|${d.desired}`);
   const rows = (data ?? []).filter((d) => matches(q, d.name, d.namespace, d.images.join(" ")));
 
   return (
@@ -47,7 +49,7 @@ export function Deployments() {
             </thead>
             <tbody>
               {rows.map((d) => (
-                <tr key={`${d.namespace}/${d.name}`}>
+                <tr key={`${d.namespace}/${d.name}`} className={changed.has(`${d.namespace}/${d.name}`) ? "changed" : ""}>
                   <td>{d.namespace}</td>
                   <td className="mono">{d.name}</td>
                   <td>

@@ -5,10 +5,12 @@ import { StatusBadge } from "../components/StatusBadge";
 import { api } from "../lib/api";
 import { age, matches, memory } from "../lib/format";
 import { useApi } from "../lib/useApi";
+import { useChanged } from "../lib/useChanged";
 
 export function Nodes() {
   const [q, setQ] = useState("");
-  const { data, error, loading, refreshedAt, reload } = useApi((s) => api.nodes(s), []);
+  const { data, error, loading, refreshedAt, reload } = useApi((s) => api.nodes(s), [], 30_000, ["nodes"]);
+  const changed = useChanged(data, (n) => n.name, (n) => `${n.status}|${n.conditions.join()}|${n.unschedulable}`);
   const rows = (data ?? []).filter((n) => matches(q, n.name, n.roles.join(","), n.internalIP, n.status));
 
   return (
@@ -34,7 +36,7 @@ export function Nodes() {
             </thead>
             <tbody>
               {rows.map((n) => (
-                <tr key={n.name}>
+                <tr key={n.name} className={changed.has(n.name) ? "changed" : ""}>
                   <td className="mono">{n.name}</td>
                   <td>
                     <StatusBadge status={n.status} label={n.ready ? (n.unschedulable ? "Ready, cordoned" : "Ready") : "NotReady"} />

@@ -53,12 +53,18 @@ Phase 1 is strictly read-only: Kurix never modifies your cluster.`,
 	return root
 }
 
+// connect returns a client for the cluster selected by the global flags
+// (or the synthetic demo cluster).
+func (g *globalOptions) connect() (*kube.Client, error) {
+	if g.demo {
+		return &kube.Client{Clientset: demo.Clientset(), ContextName: demo.ContextName, Host: "in-memory (synthetic data)"}, nil
+	}
+	return kube.New(kube.Options{Kubeconfig: g.kubeconfig, Context: g.context})
+}
+
 // inspector connects to the cluster selected by the global flags.
 func (g *globalOptions) inspector() (*inspect.Inspector, error) {
-	if g.demo {
-		return inspect.New(demo.Clientset(), demo.ContextName, "in-memory (synthetic data)"), nil
-	}
-	c, err := kube.New(kube.Options{Kubeconfig: g.kubeconfig, Context: g.context})
+	c, err := g.connect()
 	if err != nil {
 		return nil, err
 	}
