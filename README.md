@@ -24,6 +24,83 @@ git pull; node kurix.cjs ui
 
 The first run (and the first run after a `git pull` that changed the code) builds the engine, so you need **Go 1.24+** and **Node.js 18+** on your PATH. After that, start-up is instant.
 
+No kubeconfig yet? Use **Connect AWS** in the UI (see [below](#connect-amazon-eks-through-aws-sso)): sign in with AWS SSO and Kurix finds your EKS clusters and sets up access.
+
+---
+
+## Connect Amazon EKS through AWS SSO
+
+Kurix can set up cluster access for you, in the same way as Wayfinder: sign in once with your organisation's AWS SSO (IAM Identity Center), and Kurix
+
+1. lists the **AWS accounts and roles** your sign-in can use (you pick the role per account; a read-only one is enough),
+2. scans every account and enabled region (or the regions you name) to find **which accounts have EKS clusters**,
+3. **discovers the clusters** (version, status, public or private endpoint, whether your SSO role has an EKS access entry) and, for private clusters, **bastion hosts** reachable through AWS Systems Manager,
+4. **configures access**: one kubeconfig context per cluster, plus an SSM port-forward tunnel through the bastion for private endpoints, which Kurix opens itself when you connect.
+
+### Prerequisites (where Kurix runs)
+
+| Tool | Needed for | Windows (PowerShell) |
+|---|---|---|
+| AWS CLI **v2** | EKS tokens (`aws eks get-token`) and SSM tunnels | `winget install --id Amazon.AWSCLI -e` |
+| Session Manager plugin | Tunnels to private clusters | `winget install --id Amazon.SessionManagerPlugin -e` |
+
+Open a new PowerShell window after installing. Sign-in and discovery work without them (Kurix calls AWS directly); connecting to a cluster needs them. The **Connect AWS** page checks both. Kurix also looks in the installers' default folders if they are not on PATH yet.
+
+### In the UI
+
+```powershell
+node kurix.cjs ui
+```
+
+Open **Connect AWS** (also linked from the "No cluster connected" page):
+
+1. **Sign in with AWS SSO**: enter your start URL (e.g. `https://my-org.awsapps.com/start`) and the Identity Center region, then approve the code in the browser tab that opens.
+2. **Choose accounts and roles**: untick accounts to skip, pick the role, and choose every enabled region or a list.
+3. **Discover**: a progress bar shows accounts and regions scanned. Results are grouped by account, with endpoint type, access entry, recommended access and the best bastion candidates (with their SSM status).
+4. **Configure**: pick Direct or SSM tunnel and a bastion per cluster (or type another instance ID), then **Configure**, and **Connect**. The topbar's cluster picker switches between contexts at any time.
+
+### From the CLI
+
+```powershell
+node kurix.cjs aws login --start-url https://my-org.awsapps.com/start --region eu-west-1
+node kurix.cjs aws accounts --role 111122223333=ReadOnlyAccess    # optional: choose roles, --only / --skip accounts
+node kurix.cjs aws discover                                       # or --regions eu-west-1,us-east-1
+node kurix.cjs aws configure --all                                # or name clusters; --bastion <cluster>=i-0123...
+node kurix.cjs contexts
+node kurix.cjs health --context "acme-prod/eu-west-1/payments"   # opens the SSM tunnel if the cluster needs one
+```
+
+To use the same contexts with kubectl:
+
+```powershell
+$env:KUBECONFIG = "$HOME\.kurix\kubeconfig"
+node kurix.cjs tunnel "acme-prod/eu-west-1/payments"              # private clusters: keep this running in another window
+kubectl --context "acme-prod/eu-west-1/payments" get nodes
+```
+
+### How bastion hosts are found
+
+For a cluster whose API endpoint is private (or public but limited to some networks), Kurix lists the region's EC2 instances and their SSM agent status (read-only) and ranks candidates:
+
+1. tagged `kurix:bastion=true` (set this tag to choose one explicitly),
+2. a Name or tag containing `bastion` or `jump`,
+3. otherwise any instance in the cluster's VPC with an online SSM agent that is not a worker node.
+
+Instances in the cluster's VPC, with SSM `Online` and running, rank first. The tunnel is `aws ssm start-session --document-name AWS-StartPortForwardingSessionToRemoteHost` to the API server on port 443, on a fixed local port per cluster (from 16443). The kubeconfig points at `https://127.0.0.1:<port>` with `tls-server-name` set to the real endpoint, so the certificate is still verified. No SSH keys and no inbound ports.
+
+### What Kurix stores, and what it needs
+
+| File | Contents |
+|---|---|
+| `~/.kurix/kubeconfig` | Contexts named `<account>/<region>/<cluster>`. Tokens come from `aws eks get-token` at use; none are stored |
+| `~/.kurix/aws/config` | An `[sso-session kurix]` and one profile per account and role. No secrets |
+| `~/.kurix/aws/setup.json` | Start URL, chosen roles, discovered accounts, clusters and bastions. No secrets |
+| `~/.aws/sso/cache/<sha1("kurix")>.json` | The SSO token, cached where the AWS CLI caches it, so one sign-in serves Kurix and the AWS CLI |
+
+Your own `~/.aws/config` and `~/.kube/config` are never read for AWS or changed, and access keys in your shell are ignored. Set `KURIX_HOME` to keep Kurix's files somewhere else.
+
+AWS permissions used by the chosen role (all covered by `ReadOnlyAccess` or `ViewOnlyAccess` + EKS read): `ec2:DescribeRegions`, `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListAccessEntries`, `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`; to connect, `ssm:StartSession` on the bastion and a Kubernetes RBAC mapping (EKS access entry or `aws-auth`) for the role.
+
 ---
 
 ## Vision
@@ -163,7 +240,7 @@ The UI updates as the cluster changes. The engine watches nodes, pods, deploymen
 
 ### REST API
 
-All endpoints are `GET`. Any other method returns `405`.
+All endpoints are `GET`. Any other method returns `405`, except the local setup API below.
 
 | Endpoint | Description |
 |---|---|
@@ -175,6 +252,8 @@ All endpoints are `GET`. Any other method returns `405`.
 | `/api/v1/events?namespace=&type=Warning&limit=` | Events, newest first |
 | `/api/v1/watch` | Live change stream (Server-Sent Events): which kinds changed, no cluster data |
 | `/healthz` | Liveness |
+
+The **setup API** (`/api/v1/setup/...`: AWS sign-in, discovery, writing kubeconfig, switching context) is mounted only when Kurix listens on a loopback address. It accepts requests only with a loopback `Host`, and its `POST`s need an `X-Kurix-Request: 1` header and a JSON body, which other websites cannot send. It writes Kurix's own files on your machine, never to a cluster.
 
 ### Run inside a cluster
 
@@ -202,7 +281,8 @@ make lint
 
 - **Read-only by construction in Phase 1.** The engine issues only GET/LIST calls; the HTTP server rejects all non-GET methods; the in-cluster role has no write verbs.
 - **Bounded by your RBAC.** Kurix acts with the identity in your kubeconfig (or its service account), so it can never see more than you can.
-- **Local by default.** `kurix serve` binds to `127.0.0.1`. Expose it deliberately, behind your own authentication, if you need to.
+- **Local by default.** `kurix serve` binds to `127.0.0.1`. Expose it deliberately, behind your own authentication, if you need to. The AWS setup API is only offered on loopback addresses.
+- **No stored secrets.** AWS access uses short-lived SSO role credentials held in memory and EKS tokens from `aws eks get-token`; the only secret on disk is the SSO token in the AWS CLI's own cache. Nothing secret is ever written to the repository.
 - **Future writes are approval-gated.** Remediation (Phase 5) will be a separate, opt-in module with its own RBAC role, explicit per-action approval and an audit log.
 
 ## Repository layout
@@ -215,6 +295,9 @@ internal/cli/        Cobra commands and table output
 internal/api/        Read-only HTTP API and UI serving
 internal/inspect/    Engine: reads cluster state and classifies health
 internal/kube/       client-go configuration (kubeconfig / in-cluster)
+internal/onboard/    AWS SSO sign-in, account/role listing, EKS and bastion discovery, kubeconfig and SSM tunnels
+internal/connect/    Current connection: context switching and tunnels
+internal/setupapi/   Local setup API for the Connect AWS page
 internal/demo/       Synthetic sample cluster for demos and development
 internal/version/    Build metadata
 web/                 React + TypeScript UI (embedded into the binary)

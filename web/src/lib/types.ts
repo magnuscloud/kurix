@@ -115,4 +115,162 @@ export interface Info {
   connected: boolean;
   live?: boolean;
   connectionError?: string;
+  /** True when the local setup API (AWS sign-in, discovery) is available. */
+  setup?: boolean;
+  context?: string;
+}
+
+// ---- Setup: AWS SSO and EKS discovery -------------------------------------
+
+export interface Tool {
+  name: string;
+  path?: string;
+  version?: string;
+  ok: boolean;
+  need: string;
+  hint?: string;
+}
+
+export interface SSOConfig {
+  startUrl: string;
+  region: string;
+}
+
+export interface DeviceAuth {
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete: string;
+  expiresAt: string;
+}
+
+export interface LoginJob {
+  state: "idle" | "pending" | "done" | "error";
+  device?: DeviceAuth;
+  error?: string;
+}
+
+export interface DiscoveryProgress {
+  phase: string;
+  accountsDone: number;
+  accountsTotal: number;
+  clustersFound: number;
+  currentAccount?: string;
+  regionsScanned: number;
+  problems: number;
+  accountsWithEks: number;
+}
+
+export interface DiscoveryJob {
+  state: "idle" | "running" | "done" | "error";
+  progress: DiscoveryProgress;
+  error?: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export interface SetupStatus {
+  tools: Tool[] | null;
+  sso: SSOConfig;
+  signedIn: boolean;
+  expiresAt?: string;
+  login: LoginJob;
+  discovery: DiscoveryJob;
+  paths: Record<string, string>;
+  accounts: number;
+  clusters: number;
+  configured: number;
+  scannedAt?: string;
+}
+
+export interface Account {
+  id: string;
+  name: string;
+  email?: string;
+  roles: string[];
+  role?: string;
+  skip?: boolean;
+}
+
+export type Access = "direct" | "ssm" | "unreachable";
+
+export interface Bastion {
+  id: string;
+  name?: string;
+  state: string;
+  privateIp?: string;
+  vpcId?: string;
+  sameVpc: boolean;
+  ssm: string;
+  reason: string;
+  score: number;
+}
+
+export interface Cluster {
+  id: string;
+  accountId: string;
+  accountName: string;
+  role: string;
+  region: string;
+  name: string;
+  version?: string;
+  status?: string;
+  endpoint?: string;
+  publicAccess: boolean;
+  privateAccess: boolean;
+  publicCidrs?: string[];
+  vpcId?: string;
+  authMode?: string;
+  accessEntry?: "found" | "missing" | "unknown";
+  bastions?: Bastion[];
+  recommended: Access;
+  notes?: string[];
+  access?: Access;
+  bastion?: string;
+  localPort?: number;
+  context?: string;
+  configured?: boolean;
+}
+
+export interface Problem {
+  accountId?: string;
+  region?: string;
+  message: string;
+}
+
+export interface Inventory {
+  sso: SSOConfig;
+  regions?: string[];
+  accounts?: Account[];
+  clusters?: Cluster[];
+  problems?: Problem[];
+  scannedAt?: string;
+  scannedAccounts?: number;
+}
+
+export interface Selection {
+  id: string;
+  access?: Access;
+  bastion?: string;
+}
+
+export interface Configured {
+  context: string;
+  cluster: string;
+  access: Access;
+  bastion?: string;
+  port?: number;
+}
+
+export interface ContextInfo {
+  name: string;
+  cluster: string;
+  server: string;
+  namespace?: string;
+  current: boolean;
+  source: "aws" | "kubeconfig";
+  access?: Access;
+  account?: string;
+  region?: string;
+  bastion?: string;
+  active: boolean;
 }

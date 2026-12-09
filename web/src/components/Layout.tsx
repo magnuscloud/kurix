@@ -2,6 +2,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { api } from "../lib/api";
 import { LiveProvider, useLive } from "../lib/live";
 import { useApi } from "../lib/useApi";
+import { ContextSwitcher } from "./ContextSwitcher";
 import { NoCluster } from "./NoCluster";
 import { StatusBadge } from "./StatusBadge";
 
@@ -17,7 +18,9 @@ export function Layout() {
   const info = useApi((s) => api.info(s), [], 15_000);
   const connected = info.data?.connected !== false;
   const liveEnabled = !!info.data?.connected && !!info.data?.live;
-  const { search } = useLocation();
+  const { search, pathname } = useLocation();
+  const canSetup = !!info.data?.setup;
+  const onSetup = pathname.startsWith("/setup");
   // Keep the namespace filter when moving between views.
   const ns = new URLSearchParams(search).get("ns");
   const suffix = ns ? `?ns=${encodeURIComponent(ns)}` : "";
@@ -39,6 +42,11 @@ export function Layout() {
                 {n.label}
               </NavLink>
             ))}
+            {canSetup && (
+              <NavLink to="/setup" className={({ isActive }) => `nav-setup${isActive ? " active" : ""}`}>
+                Connect AWS
+              </NavLink>
+            )}
           </nav>
           <div className="sidebar-foot">
             <span className="badge badge-readonly" title="Kurix never modifies the cluster">
@@ -47,20 +55,28 @@ export function Layout() {
           </div>
         </aside>
         <div className="main">
-          {connected ? <Topbar /> : <div className="topbar"><span className="muted">Cluster</span><strong>Not connected</strong></div>}
-          {connected ? <Outlet /> : <NoCluster reason={info.data?.connectionError} />}
+          {connected ? (
+            <Topbar canSetup={canSetup} active={info.data?.context} />
+          ) : (
+            <div className="topbar">
+              <span className="muted">Cluster</span>
+              {canSetup && <ContextSwitcher />}
+              <strong>Not connected</strong>
+            </div>
+          )}
+          {connected || onSetup ? <Outlet /> : <NoCluster reason={info.data?.connectionError} canSetup={canSetup} />}
         </div>
       </div>
     </LiveProvider>
   );
 }
 
-function Topbar() {
-  const { data } = useApi((s) => api.health(s), [], 60_000, ["nodes", "pods", "deployments"]);
+function Topbar({ canSetup, active }: { canSetup: boolean; active?: string }) {
+  const { data } = useApi((s) => api.health(s), [active], 60_000, ["nodes", "pods", "deployments"]);
   return (
     <div className="topbar">
       <span className="muted">Cluster</span>
-      <strong>{data?.context || "…"}</strong>
+      {canSetup ? <ContextSwitcher active={active || data?.context} /> : <strong>{data?.context || "…"}</strong>}
       {data?.version && <span className="muted">{data.version}</span>}
       {data && <StatusBadge status={data.status} />}
       <LiveIndicator />

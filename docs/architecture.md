@@ -29,7 +29,7 @@ A namespace takes the worst status of its pods and deployments; the cluster take
 ## API (`internal/api`)
 
 - Go 1.22+ `net/http` routing with method patterns (`GET /api/v1/...`).
-- A `readOnly` middleware rejects every non-GET/HEAD request with `405`. Write endpoints in later phases will be added behind an approval workflow, not by relaxing this guard.
+- A `readOnly` middleware rejects every non-GET/HEAD request with `405`, except `POST` to the local setup API when it is mounted (it writes Kurix's own files, never a cluster). Write endpoints in later phases will be added behind an approval workflow, not by relaxing this guard.
 - Each request gets a 30-second timeout; engine errors map to `502`, timeouts to `504`.
 - Unknown `/api/*` paths return JSON `404`; other paths fall back to the SPA's `index.html`.
 
@@ -40,6 +40,19 @@ A namespace takes the worst status of its pods and deployments; the cluster take
 ## Cluster access (`internal/kube`)
 
 Standard kubeconfig loading rules (`--kubeconfig`, `$KUBECONFIG`, `~/.kube/config`) with an optional `--context`, falling back to the in-cluster service account. Client-side rate limits (20 QPS, burst 40) keep Kurix from adding load to a cluster that may already be struggling.
+
+## AWS onboarding (`internal/onboard`, `internal/connect`, `internal/setupapi`)
+
+Kurix can build cluster access from an AWS SSO sign-in, following Wayfinder's approach (isolated AWS config, `aws eks get-token` in the kubeconfig, SSM port forwarding through a bastion, no keys):
+
+- **Sign-in** uses the IAM Identity Center device authorization flow (`ssooidc` RegisterClient, StartDeviceAuthorization, CreateToken). The token is cached in the AWS CLI's format and place (`~/.aws/sso/cache/<sha1("kurix")>.json`), so `aws eks get-token` and `aws ssm start-session` reuse the same sign-in, and it is refreshed with its refresh token.
+- **Accounts and roles** come from `sso:ListAccounts` and `sso:ListAccountRoles`. Role credentials (`sso:GetRoleCredentials`) are held in memory only. AWS clients are built by hand, never from `~/.aws` or environment credentials.
+- **Discovery** runs a bounded worker pool (6 accounts x 6 regions): `ec2:DescribeRegions` for the enabled regions, `eks:ListClusters` and `DescribeCluster`, `eks:ListAccessEntries` to check the SSO role is mapped, and for private endpoints `ec2:DescribeInstances` and `ssm:DescribeInstanceInformation` to rank bastion hosts. Errors in one account or region are reported, not fatal.
+- **Configure** writes `~/.kurix/aws/config` (sso-session plus one profile per account and role) and `~/.kurix/kubeconfig` (exec plugin `aws eks get-token` with `AWS_CONFIG_FILE`/`AWS_PROFILE`; SSM clusters point at `127.0.0.1:<port>` with `tls-server-name`).
+- **`connect.Manager`** implements the API's `Inspector` by delegating to the current cluster. `Use(context)` opens the SSM tunnel when the context needs one, probes the API server, and only then swaps, so a failed switch keeps the working connection. A dropped tunnel is reopened on the next request.
+- **`setupapi`** exposes this to the UI under `/api/v1/setup/`, mounted only on loopback listeners, with Host, header and Origin checks. Long steps (sign-in approval, discovery) run in the background and the UI polls their status.
+
+All of these are interfaces over the AWS SDK, so the tests run against fakes; nothing in CI talks to AWS.
 
 ## Demo mode (`internal/demo`)
 

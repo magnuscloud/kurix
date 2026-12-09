@@ -5,6 +5,7 @@ import { Events } from "./pages/Events";
 import { Nodes } from "./pages/Nodes";
 import { Overview } from "./pages/Overview";
 import { Pods } from "./pages/Pods";
+import { Setup } from "./pages/Setup";
 
 export function App() {
   return (
@@ -16,6 +17,7 @@ export function App() {
           <Route path="pods" element={<Pods />} />
           <Route path="deployments" element={<Deployments />} />
           <Route path="events" element={<Events />} />
+          <Route path="setup" element={<Setup />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

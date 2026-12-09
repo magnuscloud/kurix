@@ -6,6 +6,7 @@
  *
  *   node kurix.cjs ui [--port 9100] [--no-browser] [--demo] [--context <name>] [--kubeconfig <file>] [--verbose]
  *   node kurix.cjs build [--force]
+ *   node kurix.cjs aws login|discover|configure  connect EKS clusters through AWS SSO
  *   node kurix.cjs <kurix command> [flags]      e.g. health, nodes, pods -n app, events -w
  *   node kurix.cjs version
  *
@@ -48,9 +49,22 @@ Commands:
                          Recent events, newest first (-w: warnings only)
   version                Print the version
 
+Connect Amazon EKS clusters through AWS SSO (or use Connect AWS in the UI):
+  aws login --start-url <url> --region <region>
+                         Sign in to AWS IAM Identity Center in your browser
+  aws accounts           Your AWS accounts and roles; pick the role to use
+  aws discover [--regions eu-west-1,us-east-1]
+                         Find the accounts and regions with EKS clusters,
+                         the clusters, and bastion hosts for private ones
+  aws configure --all    Write kubeconfig contexts (to ~/.kurix/kubeconfig)
+  aws status             Sign-in, tools and configured clusters
+  contexts               Contexts Kurix can use
+  tunnel <context>       Keep a private cluster's SSM tunnel open (for kubectl)
+
 Flags for cluster commands: --context <name>, --kubeconfig <file>, -o table|json, --demo
 
 Kurix uses your current kubeconfig context unless you pass --context.
+Contexts written by "aws configure" are found automatically.
 `;
 
 // ---------------------------------------------------------------------------

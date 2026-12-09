@@ -182,3 +182,26 @@ func TestWatchWithoutLive(t *testing.T) {
 		t.Fatalf("code = %d", rec.Code)
 	}
 }
+
+func TestSetupMountAllowsPostOnlyThere(t *testing.T) {
+	called := false
+	setup := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	})
+	h := NewServer(&stubInspector{}, nil, nil, WithSetup(setup)).Handler()
+	if rec := do(t, h, http.MethodPost, "/api/v1/setup/aws/login"); rec.Code != http.StatusOK || !called {
+		t.Errorf("POST setup = %d called=%v", rec.Code, called)
+	}
+	if rec := do(t, h, http.MethodPost, "/api/v1/pods"); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST pods = %d", rec.Code)
+	}
+	if rec := do(t, h, http.MethodDelete, "/api/v1/setup/aws/login"); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("DELETE setup = %d", rec.Code)
+	}
+	// Without the setup API mounted, its paths are read-only too.
+	h = NewServer(&stubInspector{}, nil, nil).Handler()
+	if rec := do(t, h, http.MethodPost, "/api/v1/setup/aws/login"); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST setup without setup = %d", rec.Code)
+	}
+}

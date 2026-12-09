@@ -8,9 +8,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/magnuscloud/kurix/internal/connect"
 	"github.com/magnuscloud/kurix/internal/demo"
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/kube"
+	"github.com/magnuscloud/kurix/internal/onboard"
 )
 
 // globalOptions are flags shared by every subcommand.
@@ -20,6 +22,8 @@ type globalOptions struct {
 	output     string
 	timeout    time.Duration
 	demo       bool
+
+	conn *connect.Manager // set by inspector(); closed by closeConn()
 }
 
 // NewRootCommand builds the full command tree.
@@ -35,7 +39,7 @@ Phase 1 is strictly read-only: Kurix never modifies your cluster.`,
 		SilenceUsage: true,
 	}
 	pf := root.PersistentFlags()
-	pf.StringVar(&g.kubeconfig, "kubeconfig", "", "path to kubeconfig (defaults to $KUBECONFIG or ~/.kube/config)")
+	pf.StringVar(&g.kubeconfig, "kubeconfig", "", "path to kubeconfig (defaults to $KUBECONFIG or ~/.kube/config, plus ~/.kurix/kubeconfig)")
 	pf.StringVar(&g.context, "context", "", "kubeconfig context to use")
 	pf.StringVarP(&g.output, "output", "o", "table", "output format: table or json")
 	pf.DurationVar(&g.timeout, "timeout", 30*time.Second, "timeout for cluster requests")
@@ -48,27 +52,48 @@ Phase 1 is strictly read-only: Kurix never modifies your cluster.`,
 		newDeploymentsCommand(g),
 		newEventsCommand(g),
 		newServeCommand(g),
+		newAWSCommand(g),
+		newContextsCommand(g),
+		newTunnelCommand(g),
 		newVersionCommand(),
 	)
 	return root
 }
 
-// connect returns a client for the cluster selected by the global flags
-// (or the synthetic demo cluster).
-func (g *globalOptions) connect() (*kube.Client, error) {
-	if g.demo {
-		return &kube.Client{Clientset: demo.Clientset(), ContextName: demo.ContextName, Host: "in-memory (synthetic data)"}, nil
-	}
-	return kube.New(kube.Options{Kubeconfig: g.kubeconfig, Context: g.context})
+func (g *globalOptions) kubeOptions() kube.Options {
+	return kube.Options{Kubeconfig: g.kubeconfig, Context: g.context}
 }
 
-// inspector connects to the cluster selected by the global flags.
+// demoClient is the synthetic demo cluster.
+func demoClient() *kube.Client {
+	return &kube.Client{Clientset: demo.Clientset(), ContextName: demo.ContextName, Host: "in-memory (synthetic data)"}
+}
+
+// inspector connects to the cluster selected by the global flags,
+// including contexts written by `kurix aws configure` (opening their SSM
+// tunnel when they need one). Call closeConn when done.
 func (g *globalOptions) inspector() (*inspect.Inspector, error) {
-	c, err := g.connect()
+	if g.demo {
+		c := demoClient()
+		return inspect.New(c.Clientset, c.ContextName, c.Host), nil
+	}
+	paths, err := onboard.DefaultPaths()
 	if err != nil {
 		return nil, err
 	}
-	return inspect.New(c.Clientset, c.ContextName, c.Host), nil
+	g.conn = connect.New(g.kubeOptions(), paths, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), g.timeout+60*time.Second)
+	defer cancel()
+	if err := g.conn.Use(ctx, g.context); err != nil {
+		return nil, err
+	}
+	return g.conn.Current()
+}
+
+func (g *globalOptions) closeConn() {
+	if g.conn != nil {
+		g.conn.Close()
+	}
 }
 
 func (g *globalOptions) ctx(parent context.Context) (context.Context, context.CancelFunc) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,11 +16,28 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/magnuscloud/kurix/internal/api"
+	"github.com/magnuscloud/kurix/internal/connect"
 	"github.com/magnuscloud/kurix/internal/demo"
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/live"
+	"github.com/magnuscloud/kurix/internal/onboard"
+	"github.com/magnuscloud/kurix/internal/setupapi"
 	"github.com/magnuscloud/kurix/web"
 )
+
+// isLoopback reports whether a listen address only accepts local
+// connections (127.0.0.1:8080, localhost:9100, [::1]:80).
+func isLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
 
 func newServeCommand(g *globalOptions) *cobra.Command {
 	var addr string
@@ -46,22 +64,39 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 			// Start even without a cluster, so the UI can explain how to
 			// connect one instead of the process exiting.
 			var engine api.Inspector
-			var hub *live.Hub
-			if c, err := g.connect(); err != nil {
-				log.Info("no cluster connected; the UI will show how to connect one", "err", err)
-				engine = inspect.Unavailable{Reason: err}
-			} else {
+			var opts []api.Option
+			// Watch the cluster so the UI updates as soon as something changes.
+			hub := live.New(log)
+			if g.demo {
+				c := demoClient()
 				engine = inspect.New(c.Clientset, c.ContextName, c.Host)
-				// Watch the cluster so the UI updates as soon as something changes.
-				hub = live.Start(ctx, c.Clientset, log)
-				if g.demo {
-					go demo.Simulate(ctx, c.Clientset)
+				hub.Watch(ctx, c.Clientset)
+				go demo.Simulate(ctx, c.Clientset)
+			} else {
+				paths, err := onboard.DefaultPaths()
+				if err != nil {
+					return err
+				}
+				// The manager follows context switches made in the UI,
+				// including SSM tunnels to private EKS clusters.
+				mgr := connect.New(g.kubeOptions(), paths, log).WithLive(hub)
+				defer mgr.Close()
+				if err := mgr.Use(ctx, g.context); err != nil {
+					log.Info("no cluster connected; the UI will show how to connect one", "err", err)
+				}
+				engine = mgr
+				// The setup API (AWS sign-in, discovery, writing kubeconfig)
+				// is only for a browser on this machine.
+				if isLoopback(addr) {
+					svc, err := setupapi.New(paths, mgr, log)
+					if err != nil {
+						return err
+					}
+					svc.BaseCtx = ctx
+					opts = append(opts, api.WithSetup(svc.Handler()))
 				}
 			}
-			server := api.NewServer(engine, web.FS(), log)
-			if hub != nil {
-				server.WithLive(hub)
-			}
+			server := api.NewServer(engine, web.FS(), log, opts...).WithLive(hub)
 			srv := &http.Server{
 				Addr:              addr,
 				Handler:           server.Handler(),

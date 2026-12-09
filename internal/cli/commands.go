@@ -18,6 +18,7 @@ func readCommand(g *globalOptions, cmd *cobra.Command, fetch func(cmd *cobra.Com
 			return err
 		}
 		in, err := g.inspector()
+		defer g.closeConn()
 		if err != nil {
 			return err
 		}

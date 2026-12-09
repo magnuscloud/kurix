@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -22,6 +23,10 @@ type Options struct {
 	Kubeconfig string
 	// Context overrides the kubeconfig's current-context.
 	Context string
+	// Extra kubeconfig files merged after the default ones (Kurix's own
+	// ~/.kurix/kubeconfig, written by `kurix aws configure`). Ignored when
+	// Kubeconfig is set.
+	Extra []string
 }
 
 // Client bundles the typed clientset with metadata about the connection.
@@ -51,13 +56,51 @@ func New(opts Options) (*Client, error) {
 	return &Client{Clientset: cs, ContextName: ctxName, Host: cfg.Host}, nil
 }
 
-func restConfig(opts Options) (*rest.Config, string, error) {
+func loader(opts Options) clientcmd.ClientConfig {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
 	if opts.Kubeconfig != "" {
 		rules.ExplicitPath = opts.Kubeconfig
+	} else {
+		rules.Precedence = append(rules.Precedence, opts.Extra...)
 	}
 	overrides := &clientcmd.ConfigOverrides{CurrentContext: opts.Context}
-	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides)
+	return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides)
+}
+
+// Context is a kubeconfig context Kurix can switch to.
+type Context struct {
+	Name      string `json:"name"`
+	Cluster   string `json:"cluster"`
+	Server    string `json:"server"`
+	Namespace string `json:"namespace,omitempty"`
+	Current   bool   `json:"current"`
+}
+
+// Contexts lists the contexts in the merged kubeconfig, sorted by name,
+// and the name of the current one.
+func Contexts(opts Options) ([]Context, string, error) {
+	raw, err := loader(opts).RawConfig()
+	if err != nil {
+		return nil, "", fmt.Errorf("loading kubeconfig: %w", err)
+	}
+	current := raw.CurrentContext
+	if opts.Context != "" {
+		current = opts.Context
+	}
+	out := make([]Context, 0, len(raw.Contexts))
+	for name, c := range raw.Contexts {
+		ctx := Context{Name: name, Cluster: c.Cluster, Namespace: c.Namespace, Current: name == current}
+		if cl, ok := raw.Clusters[c.Cluster]; ok {
+			ctx.Server = cl.Server
+		}
+		out = append(out, ctx)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, current, nil
+}
+
+func restConfig(opts Options) (*rest.Config, string, error) {
+	loader := loader(opts)
 
 	cfg, err := loader.ClientConfig()
 	if err == nil {
@@ -85,4 +128,5 @@ func restConfig(opts Options) (*rest.Config, string, error) {
 // ErrNoKubeconfig means no kubeconfig was found and Kurix is not running
 // inside a cluster, so there is nothing to connect to.
 var ErrNoKubeconfig = errors.New("no Kubernetes cluster configured: no kubeconfig found " +
-	"(set KUBECONFIG, pass --kubeconfig or --context, or use --demo for the sample cluster)")
+	"(connect your EKS clusters with Connect AWS in the UI or `kurix aws login`, set KUBECONFIG, " +
+	"pass --kubeconfig or --context, or use --demo for the sample cluster)")

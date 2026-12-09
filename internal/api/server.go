@@ -34,16 +34,33 @@ type Server struct {
 	ui      fs.FS // may be nil when the UI was not built
 	log     *slog.Logger
 	timeout time.Duration
-	live    *live.Hub // nil when live updates are off
+	live    *live.Hub    // nil when live updates are off
+	setup   http.Handler // local onboarding API; nil when not offered
 }
 
+// Option configures a Server.
+type Option func(*Server)
+
+// WithSetup mounts the local onboarding API (AWS SSO sign-in, EKS
+// discovery, context switching) under /api/v1/setup/. It writes local
+// files only, never to a cluster, and is offered only when Kurix listens on
+// a loopback address.
+func WithSetup(h http.Handler) Option { return func(s *Server) { s.setup = h } }
+
 // NewServer returns a Server. ui may be nil.
-func NewServer(insp Inspector, ui fs.FS, log *slog.Logger) *Server {
+func NewServer(insp Inspector, ui fs.FS, log *slog.Logger, opts ...Option) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{insp: insp, ui: ui, log: log, timeout: 30 * time.Second}
+	s := &Server{insp: insp, ui: ui, log: log, timeout: 30 * time.Second}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
+
+// SetupPrefix is where WithSetup's handler is mounted.
+const SetupPrefix = "/api/v1/setup/"
 
 // Handler returns the root HTTP handler.
 func (s *Server) Handler() http.Handler {
@@ -59,18 +76,27 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/deployments", s.deployments)
 	mux.HandleFunc("GET /api/v1/events", s.events)
 	mux.HandleFunc("GET /api/v1/watch", s.watch)
+	if s.setup != nil {
+		mux.Handle(SetupPrefix, s.setup)
+	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("unknown API endpoint"))
 	})
 	mux.Handle("/", s.uiHandler())
-	return s.logRequests(readOnly(securityHeaders(mux)))
+	return s.logRequests(s.readOnly(securityHeaders(mux)))
 }
 
-// readOnly rejects every method that could change state. Phase 1 has no write
-// endpoints at all; future remediation endpoints will be added behind an
-// explicit approval workflow rather than by relaxing this guard.
-func readOnly(next http.Handler) http.Handler {
+// readOnly rejects every method that could change state. Nothing in the API
+// writes to a cluster; future remediation endpoints will be added behind an
+// explicit approval workflow rather than by relaxing this guard. The one
+// exception is the local setup API, which writes Kurix's own files on this
+// machine (kubeconfig, AWS config) and has its own loopback-only checks.
+func (s *Server) readOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.setup != nil && r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, SetupPrefix) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			writeError(w, http.StatusMethodNotAllowed, errors.New("Kurix Phase 1 is read-only"))
@@ -126,10 +152,19 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 		"readOnly":  true,
 		"connected": true,
 		"live":      s.live != nil,
+		"setup":     s.setup != nil,
 	}
 	if u, ok := s.insp.(inspect.Unavailable); ok {
 		body["connected"] = false
 		body["connectionError"] = u.Reason.Error()
+	} else if c, ok := s.insp.(interface{ ConnectionError() error }); ok {
+		if err := c.ConnectionError(); err != nil {
+			body["connected"] = false
+			body["connectionError"] = err.Error()
+		}
+	}
+	if c, ok := s.insp.(interface{ ContextName() string }); ok {
+		body["context"] = c.ContextName()
 	}
 	writeJSON(w, http.StatusOK, body)
 }

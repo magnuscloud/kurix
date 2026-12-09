@@ -45,7 +45,18 @@ type Hub struct {
 // batched for the debounce window so a burst (e.g. a rollout) produces one
 // notification instead of hundreds.
 func Start(ctx context.Context, cs kubernetes.Interface, log *slog.Logger) *Hub {
-	h := newHub(500*time.Millisecond, log)
+	h := New(log)
+	h.Watch(ctx, cs)
+	return h
+}
+
+// New returns a Hub with the default debounce that is not watching a
+// cluster yet. Call Watch for each cluster Kurix connects to; subscribers
+// stay subscribed across cluster switches.
+func New(log *slog.Logger) *Hub { return newHub(500*time.Millisecond, log) }
+
+// Watch feeds the hub from a cluster's informers until ctx is cancelled.
+func (h *Hub) Watch(ctx context.Context, cs kubernetes.Interface) {
 	f := informers.NewSharedInformerFactory(cs, 0)
 	watch := func(inf cache.SharedIndexInformer, kind string) {
 		_, _ = inf.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
@@ -67,8 +78,11 @@ func Start(ctx context.Context, cs kubernetes.Interface, log *slog.Logger) *Hub 
 	watch(f.Apps().V1().Deployments().Informer(), KindDeployments)
 	watch(f.Core().V1().Events().Informer(), KindEvents)
 	f.Start(ctx.Done())
-	return h
 }
+
+// AllKinds are every kind the hub reports; notify them all after a switch
+// to another cluster so every view reloads.
+var AllKinds = []string{KindDeployments, KindEvents, KindNodes, KindPods}
 
 // NewHub returns a Hub that is not attached to a cluster; call Notify to
 // publish changes. Useful in tests.
