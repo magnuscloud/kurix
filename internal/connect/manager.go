@@ -44,6 +44,8 @@ type Manager struct {
 	conns     map[string]*conn
 	active    *conn
 	err       error
+	// connecting is the context Use is opening right now, for the UI.
+	connecting string
 
 	live *live.Hub // optional; fed from the active cluster
 }
@@ -143,6 +145,14 @@ func (m *Manager) Use(ctx context.Context, name string) error {
 
 	m.switching.Lock()
 	defer m.switching.Unlock()
+	m.mu.Lock()
+	m.connecting = name
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.connecting = ""
+		m.mu.Unlock()
+	}()
 
 	m.mu.RLock()
 	existing := m.conns[name]
@@ -341,6 +351,13 @@ func (m *Manager) ContextName() string {
 		return ""
 	}
 	return m.active.name
+}
+
+// Connecting is the context being connected to right now, or "".
+func (m *Manager) Connecting() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.connecting
 }
 
 // ConnectionError says why Kurix is not connected, or nil when it is.

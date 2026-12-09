@@ -102,3 +102,34 @@ func TestSSMJSONClient(t *testing.T) {
 		t.Fatalf("ping = %v, %v", got, err)
 	}
 }
+
+func TestSSMTerminateSessionAndSTSIdentity(t *testing.T) {
+	var target, body string
+	c := ssmClient{testRPC(t, "ssm", func(w http.ResponseWriter, r *http.Request) {
+		target = r.Header.Get("X-Amz-Target")
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = io.WriteString(w, `{"SessionId":"root-abc"}`)
+	})}
+	if err := c.TerminateSession(context.Background(), "root-abc"); err != nil {
+		t.Fatal(err)
+	}
+	if target != "AmazonSSM.TerminateSession" || body != `{"SessionId":"root-abc"}` {
+		t.Errorf("target %q body %q", target, body)
+	}
+
+	s := stsClient{testRPC(t, "sts", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::123:root</Arn><UserId>123</UserId><Account>123</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`)
+	})}
+	id, err := s.GetCallerIdentity(context.Background())
+	if err != nil || id.Account != "123" || id.Arn != "arn:aws:iam::123:root" {
+		t.Fatalf("%+v %v", id, err)
+	}
+	bad := stsClient{testRPC(t, "sts", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		_, _ = io.WriteString(w, `<ErrorResponse><Error><Type>Sender</Type><Code>ExpiredToken</Code><Message>The security token included in the request is expired</Message></Error></ErrorResponse>`)
+	})}
+	if _, err := bad.GetCallerIdentity(context.Background()); errCode(err) != "ExpiredToken" {
+		t.Errorf("error code = %q (%v)", errCode(err), err)
+	}
+}

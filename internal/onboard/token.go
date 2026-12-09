@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,3 +95,24 @@ func envValue(env []string, key string) string {
 
 // ClearTokenCache removes cached EKS tokens (on sign-out or new credentials).
 func ClearTokenCache(p Paths) error { return os.RemoveAll(TokenCacheDir(p)) }
+
+// ClusterCredentials signs AWS calls as the identity a cluster was
+// configured with: its pasted STS keys, or its SSO role (with the cached
+// SSO token). Used to end SSM sessions without starting the AWS CLI.
+func ClusterCredentials(p Paths, c Cluster) (aws.CredentialsProvider, error) {
+	if c.Role == STSRole {
+		return STSProvider(p, c.AccountID), nil
+	}
+	st, err := LoadState(p)
+	if err != nil {
+		return nil, err
+	}
+	if st.SSO.StartURL == "" {
+		return nil, ErrNotSignedIn
+	}
+	auth, err := NewAuth(SDK{})
+	if err != nil {
+		return nil, err
+	}
+	return aws.NewCredentialsCache(roleCredentials{sso: SDK{}.SSO(st.SSO.Region), token: auth.TokenFunc(st.SSO), accountID: c.AccountID, role: c.Role}), nil
+}

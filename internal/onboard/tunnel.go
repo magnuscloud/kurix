@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"net"
 	"os"
 	"os/exec"
@@ -33,10 +34,9 @@ type Tunnel struct {
 	out    *tail
 	done   chan struct{}
 	err    error
-	aws    string   // AWS CLI path, to end the SSM session on Stop
-	env    []string // its environment
 	region string
-	job    jobHandle // Windows: the job that kills the plugin with us
+	creds  aws.CredentialsProvider // to end the SSM session on Stop
+	job    jobHandle               // Windows: the job that kills the plugin with us
 }
 
 var sessionIDRE = regexp.MustCompile(`SessionId:\s*(\S+)`)
@@ -107,8 +107,8 @@ func StartTunnel(ctx context.Context, p Paths, c Cluster) (*Tunnel, error) {
 	if c.Access != AccessSSM || c.Bastion == "" || c.LocalPort == 0 {
 		return nil, fmt.Errorf("%s does not use an SSM tunnel", c.Context)
 	}
-	aws := LookTool("aws")
-	if aws == "" {
+	awsCLI := LookTool("aws")
+	if awsCLI == "" {
 		return nil, errors.New("the AWS CLI v2 is needed for the SSM tunnel: " + installHint("aws"))
 	}
 	if LookTool("session-manager-plugin") == "" {
@@ -122,9 +122,10 @@ func StartTunnel(ctx context.Context, p Paths, c Cluster) (*Tunnel, error) {
 		return nil, fmt.Errorf("local port %d for %s is in use by another program", c.LocalPort, c.Context)
 	}
 	t := &Tunnel{Context: c.Context, Port: c.LocalPort, Bastion: c.Bastion, out: &tail{max: 4096}, done: make(chan struct{}),
-		aws: aws, env: AWSEnv(os.Environ(), p, c), region: c.Region}
-	t.cmd = exec.Command(aws, TunnelArgs(c)...)
-	t.cmd.Env = t.env
+		region: c.Region}
+	t.creds, _ = ClusterCredentials(p, c) // nil: the session just times out in AWS
+	t.cmd = exec.Command(awsCLI, TunnelArgs(c)...)
+	t.cmd.Env = AWSEnv(os.Environ(), p, c)
 	t.cmd.Stdout, t.cmd.Stderr = t.out, t.out
 	setProcessGroup(t.cmd)
 	if err := t.cmd.Start(); err != nil {
@@ -199,13 +200,11 @@ func (t *Tunnel) Stop() {
 	case <-t.done:
 	case <-time.After(5 * time.Second):
 	}
-	if id != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	if id != "" && t.creds != nil {
+		// A direct signed API call: about 0.2 s, where the AWS CLI takes 2.
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		end := exec.CommandContext(ctx, t.aws, "ssm", "terminate-session", "--session-id", id, "--region", t.region, "--output", "json")
-		end.Env = t.env
-		hideWindow(end)
-		_ = end.Run() // best effort: AWS also ends idle sessions after 20 minutes
+		_ = ssmClient{newRPC(accountConfig(t.region, t.creds), "ssm")}.TerminateSession(ctx, id) // best effort: AWS ends idle sessions after 20 minutes
 	}
 }
 

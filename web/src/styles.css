@@ -174,3 +174,6 @@ tr.notes td { border-top: none; padding-top: 0; }
 .sts-list { width: 100%; margin-bottom: 12px; }
 .sts-list td.actions { text-align: right; }
 .ok-line { color: var(--accent); }
+.connecting { display: flex; align-items: center; gap: 10px; }
+.spinner { width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: kx-spin 0.8s linear infinite; flex: none; }
+@keyframes kx-spin { to { transform: rotate(360deg); } }

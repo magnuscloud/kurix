@@ -298,3 +298,13 @@ func (c stsClient) GetCallerIdentity(ctx context.Context) (Identity, error) {
 	}
 	return Identity{Account: out.Account, Arn: out.Arn, UserID: out.UserID}, nil
 }
+
+// TerminateSession ends an SSM session (used when Kurix closes a tunnel).
+func (c ssmClient) TerminateSession(ctx context.Context, id string) error {
+	body, _ := json.Marshal(map[string]string{"SessionId": id})
+	_, err := c.send(ctx, body, http.Header{
+		"Content-Type": {"application/x-amz-json-1.1"},
+		"X-Amz-Target": {"AmazonSSM.TerminateSession"},
+	})
+	return err
+}

@@ -51,6 +51,15 @@ export function Layout() {
   const ns = new URLSearchParams(search).get("ns");
   const suffix = ns ? `?ns=${encodeURIComponent(ns)}` : "";
   const ready = !!info.data?.connected;
+  const connecting = info.data?.connecting;
+  // While a cluster (or its SSM tunnel) is opening, check every second so
+  // the views appear the moment it is ready.
+  const reloadInfo = info.reload;
+  useEffect(() => {
+    if (!connecting) return;
+    const id = window.setInterval(reloadInfo, 1000);
+    return () => window.clearInterval(id);
+  }, [connecting, reloadInfo]);
   const context = info.data?.context;
 
   // Once a cluster is connected, load the main views in the background.
@@ -111,11 +120,22 @@ export function Layout() {
             <div className="topbar">
               <span className="muted">Cluster</span>
               {canSetup && <ContextSwitcher />}
-              <strong>Not connected</strong>
+              <strong>
+                {connecting ? `Connecting to ${connecting}…` : "Not connected"}
+              </strong>
             </div>
           )}
           {connected || onSetup ? (
             <Outlet />
+          ) : connecting ? (
+            <section className="page">
+              <div className="card connecting" role="status">
+                <span className="spinner" aria-hidden /> Connecting to{" "}
+                <strong>{connecting}</strong>… Private clusters open an SSM
+                tunnel through their bastion host first, which takes a few
+                seconds.
+              </div>
+            </section>
           ) : (
             <NoCluster
               reason={info.data?.connectionError}

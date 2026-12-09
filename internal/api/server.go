@@ -166,6 +166,11 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	if c, ok := s.insp.(interface{ ContextName() string }); ok {
 		body["context"] = c.ContextName()
 	}
+	if c, ok := s.insp.(interface{ Connecting() string }); ok {
+		if name := c.Connecting(); name != "" {
+			body["connecting"] = name
+		}
+	}
 	writeJSON(w, http.StatusOK, body)
 }
 

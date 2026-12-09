@@ -115,6 +115,8 @@ export interface Info {
   connected: boolean;
   live?: boolean;
   connectionError?: string;
+  /** The context being connected right now (an SSM tunnel can take a few seconds). */
+  connecting?: string;
   /** True when the local setup API (AWS sign-in, discovery) is available. */
   setup?: boolean;
   context?: string;

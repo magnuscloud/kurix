@@ -82,9 +82,13 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 				mgr := connect.New(g.kubeOptions(), paths, log).WithLive(hub)
 				mgr.Informers = true
 				defer mgr.Close()
-				if err := mgr.Use(ctx, g.context); err != nil {
-					log.Info("no cluster connected; the UI will show how to connect one", "err", err)
-				}
+				// Connect in the background so the UI is up at once (an SSM
+				// tunnel can take several seconds); it shows "Connecting…".
+				go func() {
+					if err := mgr.Use(ctx, g.context); err != nil {
+						log.Info("no cluster connected; the UI will show how to connect one", "err", err)
+					}
+				}()
 				engine = mgr
 				// The setup API (AWS sign-in, discovery, writing kubeconfig)
 				// is only for a browser on this machine.
@@ -104,10 +108,16 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 				ReadHeaderTimeout: 10 * time.Second,
 			}
 
+			// Bind before anything slow, so the browser never sees
+			// "connection refused".
+			ln, err := net.Listen("tcp", addr)
+			if err != nil {
+				return err
+			}
 			errc := make(chan error, 1)
 			go func() {
 				log.Info("Kurix listening (read-only)", "addr", addr)
-				errc <- srv.ListenAndServe()
+				errc <- srv.Serve(ln)
 			}()
 
 			select {

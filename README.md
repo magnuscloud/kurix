@@ -26,6 +26,8 @@ The first run (and the first run after a `git pull` that changed the code) build
 
 No kubeconfig yet? Use **Connect AWS** in the UI (see [below](#connect-amazon-eks-through-aws-sso)): sign in with AWS SSO and Kurix finds your EKS clusters and sets up access.
 
+Tearing down a test cluster: `eksctl delete cluster` needs to reach the Kubernetes API, so turn public endpoint access back on first (`eksctl utils update-cluster-vpc-config --cluster <name> --public-access=true --approve`), or the delete fails with "cannot list Kubernetes Services … no such host".
+
 ---
 
 ## Connect Amazon EKS through AWS SSO
@@ -95,14 +97,16 @@ Instances in the cluster's VPC, with SSM `Online` and running, rank first. The t
 
 | File | Contents |
 |---|---|
-| `~/.kurix/kubeconfig` | Contexts named `<account>/<region>/<cluster>`. Tokens come from `aws eks get-token` at use; none are stored |
+| `~/.kurix/kubeconfig` | Contexts named `<account>/<region>/<cluster>`. Tokens come from `kurix aws token`, which runs `aws eks get-token` |
+| `~/.kurix/cache/eks-tokens/` | EKS tokens reused until a minute before they expire (about 15 minutes), so each command skips the AWS CLI's 1–2 s start. Cleared on sign-out and new credentials |
+| `~/.kurix/aws/credentials` | Pasted STS credentials only, readable only by you |
 | `~/.kurix/aws/config` | An `[sso-session kurix]` and one profile per account and role. No secrets |
 | `~/.kurix/aws/setup.json` | Start URL, chosen roles, discovered accounts, clusters and bastions. No secrets |
 | `~/.aws/sso/cache/<sha1("kurix")>.json` | The SSO token, cached where the AWS CLI caches it, so one sign-in serves Kurix and the AWS CLI |
 
 Your own `~/.aws/config` and `~/.kube/config` are never read for AWS or changed, and access keys in your shell are ignored. Set `KURIX_HOME` to keep Kurix's files somewhere else.
 
-AWS permissions used by the chosen role (all covered by `ReadOnlyAccess` or `ViewOnlyAccess` + EKS read): `ec2:DescribeRegions`, `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListAccessEntries`, `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`; to connect, `ssm:StartSession` on the bastion and a Kubernetes RBAC mapping (EKS access entry or `aws-auth`) for the role.
+AWS permissions used by the chosen role (all covered by `ReadOnlyAccess` or `ViewOnlyAccess` + EKS read): `ec2:DescribeRegions`, `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListAccessEntries`, `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`; to connect, `ssm:StartSession` on the bastion (and `ssm:TerminateSession` on your own sessions, so tunnels Kurix closes do not stay Active), and a Kubernetes RBAC mapping (EKS access entry or `aws-auth`) for the role.
 
 ---
 
