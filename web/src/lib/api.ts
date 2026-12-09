@@ -54,14 +54,41 @@ async function post<T>(path: string, body: unknown = {}, signal?: AbortSignal): 
   return parse<T>(res);
 }
 
-async function get<T>(path: string, params: Record<string, string | number | undefined> = {}, signal?: AbortSignal): Promise<T> {
+// Recent GETs, shared by every caller: a page that mounts right after a
+// prefetch (or while another component loads the same data) gets the
+// response that is already on its way instead of a second round trip.
+const SHARE_MS = 2_000;
+const recent = new Map<string, { at: number; promise: Promise<unknown> }>();
+
+/** Forgets shared responses, e.g. after switching to another cluster. */
+export function clearShared() {
+  recent.clear();
+}
+
+function get<T>(path: string, params: Record<string, string | number | undefined> = {}, signal?: AbortSignal): Promise<T> {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== "") qs.set(k, String(v));
   }
   const url = `${BASE}${path}${qs.size ? `?${qs}` : ""}`;
-  const res = await fetch(url, { signal, headers: { Accept: "application/json" } });
-  return parse<T>(res);
+  const hit = recent.get(url);
+  let promise: Promise<T>;
+  if (hit && Date.now() - hit.at < SHARE_MS) {
+    promise = hit.promise as Promise<T>;
+  } else {
+    // Not tied to one caller's signal: others may share this response.
+    promise = fetch(url, { headers: { Accept: "application/json" } }).then((r) => parse<T>(r));
+    recent.set(url, { at: Date.now(), promise });
+    promise.catch(() => {
+      if (recent.get(url)?.promise === promise) recent.delete(url);
+    });
+  }
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    promise.then(resolve, reject);
+  });
 }
 
 export const api = {
@@ -97,3 +124,15 @@ export const setup = {
   contexts: (signal?: AbortSignal) => get<{ contexts: ContextInfo[]; active: string }>("/setup/contexts", {}, signal),
   connect: (context: string) => post<{ context: string }>("/setup/connect", { context }),
 };
+
+/**
+ * Warms the views a user is likely to open next, so they render at once.
+ * The engine answers these from its informer cache, so this is cheap.
+ */
+export function prefetchViews(namespace?: string) {
+  const ignore = () => {};
+  api.health().catch(ignore);
+  api.nodes().catch(ignore);
+  api.pods(namespace).catch(ignore);
+  api.deployments(namespace).catch(ignore);
+}

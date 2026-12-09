@@ -9,7 +9,6 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -20,6 +19,8 @@ type Inspector struct {
 	context string
 	server  string
 	now     func() time.Time
+	cache   *cached // nil: always read from the API server
+	ver     versionOnce
 }
 
 // New returns an Inspector. contextName and server are informational only.
@@ -29,24 +30,24 @@ func New(cs kubernetes.Interface, contextName, server string) *Inspector {
 
 // Nodes lists all nodes with their health classification.
 func (in *Inspector) Nodes(ctx context.Context) ([]NodeInfo, error) {
-	nodes, err := in.cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	nodes, err := in.listNodes(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing nodes: %w", err)
 	}
-	pods, err := in.cs.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
+	pods, err := in.listPods(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("listing pods: %w", err)
 	}
 	perNode := map[string]int{}
-	for i := range pods.Items {
-		p := &pods.Items[i]
+	for i := range pods {
+		p := &pods[i]
 		if p.Spec.NodeName != "" && p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed {
 			perNode[p.Spec.NodeName]++
 		}
 	}
-	out := make([]NodeInfo, 0, len(nodes.Items))
-	for i := range nodes.Items {
-		ni := nodeInfo(&nodes.Items[i])
+	out := make([]NodeInfo, 0, len(nodes))
+	for i := range nodes {
+		ni := nodeInfo(&nodes[i])
 		ni.PodCount = perNode[ni.Name]
 		out = append(out, ni)
 	}
@@ -56,13 +57,13 @@ func (in *Inspector) Nodes(ctx context.Context) ([]NodeInfo, error) {
 
 // Pods lists pods in a namespace ("" for all namespaces).
 func (in *Inspector) Pods(ctx context.Context, namespace string) ([]PodInfo, error) {
-	pods, err := in.cs.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
+	pods, err := in.listPods(ctx, namespace)
 	if err != nil {
 		return nil, fmt.Errorf("listing pods: %w", err)
 	}
-	out := make([]PodInfo, 0, len(pods.Items))
-	for i := range pods.Items {
-		out = append(out, podInfo(&pods.Items[i]))
+	out := make([]PodInfo, 0, len(pods))
+	for i := range pods {
+		out = append(out, podInfo(&pods[i]))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Namespace != out[j].Namespace {
@@ -75,13 +76,13 @@ func (in *Inspector) Pods(ctx context.Context, namespace string) ([]PodInfo, err
 
 // Deployments lists deployments in a namespace ("" for all namespaces).
 func (in *Inspector) Deployments(ctx context.Context, namespace string) ([]DeploymentInfo, error) {
-	deps, err := in.cs.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{})
+	deps, err := in.listDeployments(ctx, namespace)
 	if err != nil {
 		return nil, fmt.Errorf("listing deployments: %w", err)
 	}
-	out := make([]DeploymentInfo, 0, len(deps.Items))
-	for i := range deps.Items {
-		out = append(out, deploymentInfo(&deps.Items[i]))
+	out := make([]DeploymentInfo, 0, len(deps))
+	for i := range deps {
+		out = append(out, deploymentInfo(&deps[i]))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Namespace != out[j].Namespace {
@@ -101,17 +102,13 @@ type EventFilter struct {
 
 // Events lists events, newest first.
 func (in *Inspector) Events(ctx context.Context, f EventFilter) ([]EventInfo, error) {
-	opts := metav1.ListOptions{}
-	if f.WarningOnly {
-		opts.FieldSelector = "type=" + corev1.EventTypeWarning
-	}
-	evs, err := in.cs.CoreV1().Events(f.Namespace).List(ctx, opts)
+	evs, err := in.listEvents(ctx, f.Namespace, f.WarningOnly)
 	if err != nil {
 		return nil, fmt.Errorf("listing events: %w", err)
 	}
-	out := make([]EventInfo, 0, len(evs.Items))
-	for i := range evs.Items {
-		e := &evs.Items[i]
+	out := make([]EventInfo, 0, len(evs))
+	for i := range evs {
+		e := &evs[i]
 		// Field selectors are not honoured by every fake/proxy; filter again.
 		if f.WarningOnly && e.Type != corev1.EventTypeWarning {
 			continue
@@ -134,9 +131,7 @@ func (in *Inspector) Health(ctx context.Context) (*ClusterHealth, error) {
 		GeneratedAt: in.now().UTC(),
 		Findings:    []Finding{},
 	}
-	if v, err := in.cs.Discovery().ServerVersion(); err == nil {
-		h.Version = v.GitVersion
-	}
+	h.Version = in.serverVersion()
 
 	nodes, err := in.Nodes(ctx)
 	if err != nil {

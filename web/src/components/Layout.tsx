@@ -1,17 +1,43 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { api } from "../lib/api";
+import { useEffect } from "react";
+import { api, prefetchViews } from "../lib/api";
 import { LiveProvider, useLive } from "../lib/live";
 import { useApi } from "../lib/useApi";
 import { ContextSwitcher } from "./ContextSwitcher";
 import { NoCluster } from "./NoCluster";
 import { StatusBadge } from "./StatusBadge";
 
-const NAV = [
-  { to: "/", label: "Overview", end: true },
-  { to: "/nodes", label: "Nodes" },
-  { to: "/pods", label: "Pods" },
-  { to: "/deployments", label: "Deployments" },
-  { to: "/events", label: "Events" },
+const ignore = () => {};
+// Warm a view's data when the pointer reaches its link, so the page is
+// ready by the time the click lands.
+const NAV: {
+  to: string;
+  label: string;
+  end?: boolean;
+  prefetch: (ns?: string) => void;
+}[] = [
+  {
+    to: "/",
+    label: "Overview",
+    end: true,
+    prefetch: () => void api.health().catch(ignore),
+  },
+  {
+    to: "/nodes",
+    label: "Nodes",
+    prefetch: () => void api.nodes().catch(ignore),
+  },
+  {
+    to: "/pods",
+    label: "Pods",
+    prefetch: (ns) => void api.pods(ns).catch(ignore),
+  },
+  {
+    to: "/deployments",
+    label: "Deployments",
+    prefetch: (ns) => void api.deployments(ns).catch(ignore),
+  },
+  { to: "/events", label: "Events", prefetch: () => {} },
 ];
 
 export function Layout() {
@@ -24,6 +50,15 @@ export function Layout() {
   // Keep the namespace filter when moving between views.
   const ns = new URLSearchParams(search).get("ns");
   const suffix = ns ? `?ns=${encodeURIComponent(ns)}` : "";
+  const ready = !!info.data?.connected;
+  const context = info.data?.context;
+
+  // Once a cluster is connected, load the main views in the background.
+  useEffect(() => {
+    if (!ready) return;
+    const id = window.setTimeout(() => prefetchViews(ns ?? undefined), 300);
+    return () => window.clearTimeout(id);
+  }, [ready, context, ns]);
 
   return (
     <LiveProvider enabled={liveEnabled}>
@@ -38,18 +73,33 @@ export function Layout() {
           </div>
           <nav>
             {NAV.map((n) => (
-              <NavLink key={n.to} to={n.to + suffix} end={n.end} className={({ isActive }) => (isActive ? "active" : "")}>
+              <NavLink
+                key={n.to}
+                to={n.to + suffix}
+                end={n.end}
+                onMouseEnter={() => ready && n.prefetch(ns ?? undefined)}
+                onFocus={() => ready && n.prefetch(ns ?? undefined)}
+                className={({ isActive }) => (isActive ? "active" : "")}
+              >
                 {n.label}
               </NavLink>
             ))}
             {canSetup && (
-              <NavLink to="/setup" className={({ isActive }) => `nav-setup${isActive ? " active" : ""}`}>
+              <NavLink
+                to="/setup"
+                className={({ isActive }) =>
+                  `nav-setup${isActive ? " active" : ""}`
+                }
+              >
                 Connect AWS
               </NavLink>
             )}
           </nav>
           <div className="sidebar-foot">
-            <span className="badge badge-readonly" title="Kurix never modifies the cluster">
+            <span
+              className="badge badge-readonly"
+              title="Kurix never modifies the cluster"
+            >
               Read-only mode
             </span>
           </div>
@@ -64,7 +114,14 @@ export function Layout() {
               <strong>Not connected</strong>
             </div>
           )}
-          {connected || onSetup ? <Outlet /> : <NoCluster reason={info.data?.connectionError} canSetup={canSetup} />}
+          {connected || onSetup ? (
+            <Outlet />
+          ) : (
+            <NoCluster
+              reason={info.data?.connectionError}
+              canSetup={canSetup}
+            />
+          )}
         </div>
       </div>
     </LiveProvider>
@@ -72,11 +129,19 @@ export function Layout() {
 }
 
 function Topbar({ canSetup, active }: { canSetup: boolean; active?: string }) {
-  const { data } = useApi((s) => api.health(s), [active], 60_000, ["nodes", "pods", "deployments"]);
+  const { data } = useApi((s) => api.health(s), [active], 60_000, [
+    "nodes",
+    "pods",
+    "deployments",
+  ]);
   return (
     <div className="topbar">
       <span className="muted">Cluster</span>
-      {canSetup ? <ContextSwitcher active={active || data?.context} /> : <strong>{data?.context || "…"}</strong>}
+      {canSetup ? (
+        <ContextSwitcher active={active || data?.context} />
+      ) : (
+        <strong>{data?.context || "…"}</strong>
+      )}
       {data?.version && <span className="muted">{data.version}</span>}
       {data && <StatusBadge status={data.status} />}
       <LiveIndicator />
@@ -87,11 +152,17 @@ function Topbar({ canSetup, active }: { canSetup: boolean; active?: string }) {
 function LiveIndicator() {
   const { connected } = useLive();
   return connected ? (
-    <span className="live" title="Changes in the cluster appear here within about a second">
+    <span
+      className="live"
+      title="Changes in the cluster appear here within about a second"
+    >
       <span className="live-dot" /> Live
     </span>
   ) : (
-    <span className="live off" title="Live updates unavailable; refreshing every 30 seconds">
+    <span
+      className="live off"
+      title="Live updates unavailable; refreshing every 30 seconds"
+    >
       <span className="live-dot" /> Polling
     </span>
   );

@@ -129,6 +129,7 @@ func TestUseRefreshesLiveSubscribers(t *testing.T) {
 	changes, cancel := hub.Subscribe()
 	defer cancel()
 	m := New(kube.Options{}, onboard.PathsIn(filepath.Join(dir, "kurix")), nil).WithLive(hub)
+	m.Informers = true
 	defer m.Close()
 	if err := m.Use(context.Background(), "one"); err != nil {
 		t.Fatal(err)
@@ -140,5 +141,38 @@ func TestUseRefreshesLiveSubscribers(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no change notified after connecting")
+	}
+}
+
+func TestWarmClustersSwitchInstantly(t *testing.T) {
+	a, b, c := fakeAPIServer(t), fakeAPIServer(t), fakeAPIServer(t)
+	dir := t.TempDir()
+	user := filepath.Join(dir, "config")
+	writeKubeconfig(t, user, map[string]string{"a": a.URL, "b": b.URL, "c": c.URL}, "a")
+	t.Setenv("KUBECONFIG", user)
+	m := New(kube.Options{}, onboard.PathsIn(filepath.Join(dir, "kurix")), nil)
+	m.KeepWarm = 2
+	defer m.Close()
+	for _, n := range []string{"a", "b"} {
+		if err := m.Use(context.Background(), n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a is still warm: switching back must not even contact its API server.
+	a.Close()
+	if err := m.Use(context.Background(), "a"); err != nil || m.ContextName() != "a" {
+		t.Fatalf("switch back to warm a: %v (%s)", err, m.ContextName())
+	}
+	// A third cluster evicts the least recently used one (b).
+	if err := m.Use(context.Background(), "c"); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := m.Contexts()
+	warm := map[string]bool{}
+	for _, x := range list {
+		warm[x.Name] = x.Warm
+	}
+	if !warm["a"] || warm["b"] || !warm["c"] {
+		t.Errorf("warm = %v, want a and c", warm)
 	}
 }

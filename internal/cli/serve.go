@@ -80,6 +80,7 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 				// The manager follows context switches made in the UI,
 				// including SSM tunnels to private EKS clusters.
 				mgr := connect.New(g.kubeOptions(), paths, log).WithLive(hub)
+				mgr.Informers = true
 				defer mgr.Close()
 				if err := mgr.Use(ctx, g.context); err != nil {
 					log.Info("no cluster connected; the UI will show how to connect one", "err", err)

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useClusterGeneration, viewCacheGet, viewCacheSet } from "./cluster";
 import { useLive, useLiveTick, type LiveKind } from "./live";
 
 export interface ApiState<T> {
@@ -13,6 +14,9 @@ export interface ApiState<T> {
  * Fetches data with `fn`, re-fetching whenever `deps` change, whenever the
  * cluster reports a change to one of `liveKinds`, and on a fixed interval as
  * a fallback (slower while live updates are connected).
+ *
+ * The last result for the same call is shown immediately (stale while it
+ * revalidates), so moving between pages feels instant.
  */
 export function useApi<T>(
   fn: (signal: AbortSignal) => Promise<T>,
@@ -22,9 +26,12 @@ export function useApi<T>(
 ): ApiState<T> {
   const { connected } = useLive();
   const liveTick = useLiveTick(liveKinds);
-  const [data, setData] = useState<T>();
+  const gen = useClusterGeneration();
+  const key = `${gen}|${fn.toString()}|${JSON.stringify(deps)}`;
+  const [data, setData] = useState<T | undefined>(() => viewCacheGet<T>(key));
   const [error, setError] = useState<string>();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => viewCacheGet<T>(key) === undefined);
+  const keyRef = useRef(key);
   const [refreshedAt, setRefreshedAt] = useState<Date>();
   const [tick, setTick] = useState(0);
   const fnRef = useRef(fn);
@@ -33,11 +40,21 @@ export function useApi<T>(
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
+    // A different query (or cluster): show its cached result at once.
+    if (keyRef.current !== key) {
+      keyRef.current = key;
+      setData(viewCacheGet<T>(key));
+    }
+  }, [key]);
+
+  useEffect(() => {
     const ctrl = new AbortController();
+    const k = key;
     setLoading(true);
     fnRef
       .current(ctrl.signal)
       .then((d) => {
+        viewCacheSet(k, d);
         setData(d);
         setError(undefined);
         setRefreshedAt(new Date());
@@ -51,7 +68,7 @@ export function useApi<T>(
       });
     return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, tick, liveTick]);
+  }, [...deps, tick, liveTick, gen]);
 
   const every = connected && liveKinds?.length ? Math.max(intervalMs, 120_000) : intervalMs;
   useEffect(() => {

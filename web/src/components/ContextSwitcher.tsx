@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { setup } from "../lib/api";
+import { prefetchViews, setup } from "../lib/api";
+import { clusterSwitched } from "../lib/cluster";
 import { useApi } from "../lib/useApi";
 
 /** Topbar picker for the kubeconfig context Kurix is connected to. */
@@ -15,7 +16,10 @@ export function ContextSwitcher({ active }: { active?: string }) {
     setBusy(name);
     try {
       await setup.connect(name);
-      window.location.reload();
+      // Re-fetch every view for the new cluster in place, no page reload.
+      clusterSwitched();
+      prefetchViews();
+      setBusy(undefined);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(undefined);
@@ -39,7 +43,15 @@ export function ContextSwitcher({ active }: { active?: string }) {
           </option>
         ))}
       </select>
-      {busy && <span className="muted small">Connecting{contexts.find((c) => c.name === busy)?.access === "ssm" ? " through the SSM tunnel" : ""}…</span>}
+      {busy && (
+        <span className="muted small">
+          Connecting
+          {contexts.find((c) => c.name === busy)?.access === "ssm"
+            ? " through the SSM tunnel"
+            : ""}
+          …
+        </span>
+      )}
       {error && (
         <span className="ctx-error" role="alert">
           {error}

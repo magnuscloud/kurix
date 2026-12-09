@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/client-go/informers"
+
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/kube"
 	"github.com/magnuscloud/kurix/internal/live"
@@ -20,28 +22,53 @@ import (
 // Manager holds the current connection. It implements the API's Inspector
 // by delegating to the connected cluster, so a context switch needs no
 // server restart.
+//
+// Recently used clusters are kept warm: their clients, informer caches and
+// SSM tunnels stay open (up to KeepWarm), so switching back is instant.
 type Manager struct {
 	opts  kube.Options
 	paths onboard.Paths
 	log   *slog.Logger
+
+	// KeepWarm is how many clusters stay connected (default 3).
+	KeepWarm int
+	// Informers makes views read from informer caches kept current by
+	// WATCH (for the long-running server; one-shot CLI commands skip it).
+	Informers bool
 
 	// switching serialises Use and tunnel restarts, which can take a while;
 	// mu guards the fields and is only held briefly, so requests to the
 	// current cluster keep flowing during a switch.
 	switching sync.Mutex
 	mu        sync.RWMutex
-	insp      *inspect.Inspector
-	context   string
+	conns     map[string]*conn
+	active    *conn
 	err       error
-	tunnel    *onboard.Tunnel
-	cluster   *onboard.Cluster // set when the context came from Kurix's AWS setup
 
-	live      *live.Hub          // optional; fed from the connected cluster
-	stopWatch context.CancelFunc // stops the current cluster's informers
+	live *live.Hub // optional; fed from the active cluster
 }
 
-// WithLive makes the manager feed hub from whichever cluster it is
-// connected to, so live updates follow context switches.
+// conn is one connected cluster.
+type conn struct {
+	name     string
+	insp     *inspect.Inspector
+	tunnel   *onboard.Tunnel
+	cluster  *onboard.Cluster // set when the context came from Kurix's AWS setup
+	stop     context.CancelFunc
+	lastUsed time.Time
+}
+
+func (c *conn) close() {
+	if c.stop != nil {
+		c.stop()
+	}
+	if c.tunnel != nil {
+		c.tunnel.Stop()
+	}
+}
+
+// WithLive makes the manager feed hub from whichever cluster is active, so
+// live updates follow context switches.
 func (m *Manager) WithLive(hub *live.Hub) *Manager {
 	m.live = hub
 	return m
@@ -56,7 +83,7 @@ func New(opts kube.Options, paths onboard.Paths, log *slog.Logger) *Manager {
 	if opts.Kubeconfig == "" && paths.Kubeconfig != "" {
 		opts.Extra = append(opts.Extra, paths.Kubeconfig)
 	}
-	return &Manager{opts: opts, paths: paths, log: log, err: errors.New("not connected yet")}
+	return &Manager{opts: opts, paths: paths, log: log, KeepWarm: 3, conns: map[string]*conn{}, err: errors.New("not connected yet")}
 }
 
 // ContextInfo is a context with what Kurix knows about it.
@@ -68,6 +95,7 @@ type ContextInfo struct {
 	Region  string `json:"region,omitempty"`
 	Bastion string `json:"bastion,omitempty"`
 	Active  bool   `json:"active"` // the context Kurix is connected to now
+	Warm    bool   `json:"warm"`   // connected in the background; switching is instant
 }
 
 // Contexts lists every context Kurix can switch to.
@@ -78,11 +106,18 @@ func (m *Manager) Contexts() ([]ContextInfo, error) {
 	}
 	st, _ := onboard.LoadState(m.paths)
 	m.mu.RLock()
-	active, connected := m.context, m.insp != nil
+	active := ""
+	if m.active != nil {
+		active = m.active.name
+	}
+	warm := map[string]bool{}
+	for n := range m.conns {
+		warm[n] = true
+	}
 	m.mu.RUnlock()
 	out := make([]ContextInfo, 0, len(list))
 	for _, c := range list {
-		ci := ContextInfo{Context: c, Source: "kubeconfig", Active: connected && c.Name == active}
+		ci := ContextInfo{Context: c, Source: "kubeconfig", Active: c.Name == active, Warm: warm[c.Name]}
 		if st != nil {
 			if cl := st.ClusterByContext(c.Name); cl != nil {
 				ci.Source, ci.Access, ci.Account, ci.Region, ci.Bastion = "aws", cl.Access, cl.AccountName, cl.Region, cl.Bastion
@@ -94,17 +129,30 @@ func (m *Manager) Contexts() ([]ContextInfo, error) {
 }
 
 // Use connects to a context ("" means the kubeconfig's current context),
-// opening its SSM tunnel first if it has one. On failure the previous
-// connection is kept.
+// opening its SSM tunnel first if it has one. A cluster that is still warm
+// is switched to at once. On failure the previous connection is kept.
 func (m *Manager) Use(ctx context.Context, name string) error {
 	opts := m.opts
 	opts.Context = name
 	if name == "" {
-		_, current, err := kube.Contexts(opts)
-		if err == nil {
+		if _, current, err := kube.Contexts(opts); err == nil {
 			name = current
 			opts.Context = current
 		}
+	}
+
+	m.switching.Lock()
+	defer m.switching.Unlock()
+
+	m.mu.RLock()
+	existing := m.conns[name]
+	m.mu.RUnlock()
+	if existing != nil {
+		if existing.tunnel == nil || tunnelAlive(existing.tunnel) {
+			m.activate(existing)
+			return nil
+		}
+		m.drop(existing) // its tunnel died; reconnect from scratch
 	}
 
 	var cluster *onboard.Cluster
@@ -117,22 +165,8 @@ func (m *Manager) Use(ctx context.Context, name string) error {
 		}
 	}
 
-	m.switching.Lock()
-	defer m.switching.Unlock()
-	m.mu.RLock()
-	old := m.tunnel
-	m.mu.RUnlock()
-
-	// One tunnel at a time: close the old one unless the same cluster
-	// keeps using it.
 	var tunnel *onboard.Tunnel
-	if old != nil && cluster != nil && old.Context == cluster.Context && tunnelAlive(old) {
-		tunnel = old
-	}
-	if old != nil && tunnel == nil && cluster != nil && cluster.Access == onboard.AccessSSM && old.Port == cluster.LocalPort {
-		old.Stop() // it holds the port the new tunnel needs
-	}
-	if cluster != nil && cluster.Access == onboard.AccessSSM && tunnel == nil {
+	if cluster != nil && cluster.Access == onboard.AccessSSM {
 		m.log.Info("opening SSM tunnel", "context", name, "bastion", cluster.Bastion, "port", cluster.LocalPort)
 		t, err := onboard.StartTunnel(ctx, m.paths, *cluster)
 		if err != nil {
@@ -147,37 +181,96 @@ func (m *Manager) Use(ctx context.Context, name string) error {
 		err = probe(ctx, c)
 	}
 	if err != nil {
-		if tunnel != nil && tunnel != old {
-			tunnel.Stop()
-		}
+		tunnel.Stop()
 		m.noteFailure(err)
 		return err
 	}
-	if old != nil && old != tunnel {
-		old.Stop()
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.tunnel, m.cluster = tunnel, cluster
-	m.insp = inspect.New(c.Clientset, c.ContextName, c.Host)
-	m.context = c.ContextName
-	m.err = nil
-	if m.live != nil {
-		if m.stopWatch != nil {
-			m.stopWatch()
+	cn := &conn{name: c.ContextName, insp: inspect.New(c.Clientset, c.ContextName, c.Host), tunnel: tunnel, cluster: cluster}
+	if m.Informers {
+		f := informers.NewSharedInformerFactory(c.Clientset, 0)
+		cn.insp.UseInformers(f)
+		if m.live != nil {
+			m.live.Attach(f, func() bool { return m.isActive(cn) })
 		}
 		wctx, cancel := context.WithCancel(context.Background())
-		m.stopWatch = cancel
-		m.live.Watch(wctx, c.Clientset)
+		cn.stop = cancel
+		f.Start(wctx.Done())
+	}
+	m.mu.Lock()
+	m.conns[cn.name] = cn
+	if name != "" && name != cn.name {
+		m.conns[name] = cn
+	}
+	m.mu.Unlock()
+	m.activate(cn)
+	m.evict()
+	return nil
+}
+
+func (m *Manager) isActive(c *conn) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.active == c
+}
+
+func (m *Manager) activate(c *conn) {
+	m.mu.Lock()
+	changed := m.active != c
+	m.active = c
+	c.lastUsed = time.Now()
+	m.err = nil
+	m.mu.Unlock()
+	if changed && m.live != nil {
 		m.live.Notify(live.AllKinds...)
 	}
-	return nil
+}
+
+// drop closes a connection and forgets it.
+func (m *Manager) drop(c *conn) {
+	m.mu.Lock()
+	for k, v := range m.conns {
+		if v == c {
+			delete(m.conns, k)
+		}
+	}
+	if m.active == c {
+		m.active = nil
+	}
+	m.mu.Unlock()
+	c.close()
+}
+
+// evict closes the least recently used clusters beyond KeepWarm.
+func (m *Manager) evict() {
+	keep := m.KeepWarm
+	if keep < 1 {
+		keep = 1
+	}
+	for {
+		m.mu.RLock()
+		uniq := map[*conn]bool{}
+		for _, c := range m.conns {
+			uniq[c] = true
+		}
+		var oldest *conn
+		for c := range uniq {
+			if c != m.active && (oldest == nil || c.lastUsed.Before(oldest.lastUsed)) {
+				oldest = c
+			}
+		}
+		n := len(uniq)
+		m.mu.RUnlock()
+		if n <= keep || oldest == nil {
+			return
+		}
+		m.drop(oldest)
+	}
 }
 
 func (m *Manager) noteFailure(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.insp == nil {
+	if m.active == nil {
 		m.err = err
 	}
 }
@@ -218,62 +311,60 @@ func tunnelAlive(t *onboard.Tunnel) bool {
 // none. It reopens a tunnel that dropped.
 func (m *Manager) Current() (*inspect.Inspector, error) {
 	m.mu.RLock()
-	insp, err, t, c := m.insp, m.err, m.tunnel, m.cluster
+	c, err := m.active, m.err
 	m.mu.RUnlock()
-	if insp == nil {
+	if c == nil {
 		return nil, &inspect.ErrNotConnected{Reason: err}
 	}
-	if t != nil && c != nil && !tunnelAlive(t) {
+	if c.tunnel != nil && c.cluster != nil && !tunnelAlive(c.tunnel) {
 		m.switching.Lock()
 		defer m.switching.Unlock()
-		m.mu.RLock()
-		same := m.tunnel == t
-		m.mu.RUnlock()
-		if same {
-			m.log.Warn("SSM tunnel closed; reopening", "context", c.Context, "output", t.Output())
-			nt, terr := onboard.StartTunnel(context.Background(), m.paths, *c)
+		if !tunnelAlive(c.tunnel) {
+			m.log.Warn("SSM tunnel closed; reopening", "context", c.name, "output", c.tunnel.Output())
+			nt, terr := onboard.StartTunnel(context.Background(), m.paths, *c.cluster)
 			if terr != nil {
-				return nil, fmt.Errorf("the SSM tunnel to %s closed and could not be reopened: %w", c.Context, terr)
+				return nil, fmt.Errorf("the SSM tunnel to %s closed and could not be reopened: %w", c.name, terr)
 			}
 			m.mu.Lock()
-			m.tunnel = nt
+			c.tunnel = nt
 			m.mu.Unlock()
 		}
 	}
-	return insp, nil
+	return c.insp, nil
 }
 
 // ContextName is the connected context, or "".
 func (m *Manager) ContextName() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if m.insp == nil {
+	if m.active == nil {
 		return ""
 	}
-	return m.context
+	return m.active.name
 }
 
 // ConnectionError says why Kurix is not connected, or nil when it is.
 func (m *Manager) ConnectionError() error {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if m.insp != nil {
+	if m.active != nil {
 		return nil
 	}
 	return m.err
 }
 
-// Close closes the tunnel, if this process opened one.
+// Close closes every connection, informer and tunnel this process opened.
 func (m *Manager) Close() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.stopWatch != nil {
-		m.stopWatch()
-		m.stopWatch = nil
+	uniq := map[*conn]bool{}
+	for _, c := range m.conns {
+		uniq[c] = true
 	}
-	if m.tunnel != nil {
-		m.tunnel.Stop()
-		m.tunnel = nil
+	m.conns = map[string]*conn{}
+	m.active = nil
+	m.mu.Unlock()
+	for c := range uniq {
+		c.close()
 	}
 }
 

@@ -58,26 +58,39 @@ func New(log *slog.Logger) *Hub { return newHub(500*time.Millisecond, log) }
 // Watch feeds the hub from a cluster's informers until ctx is cancelled.
 func (h *Hub) Watch(ctx context.Context, cs kubernetes.Interface) {
 	f := informers.NewSharedInformerFactory(cs, 0)
+	h.Attach(f, nil)
+	f.Start(ctx.Done())
+}
+
+// Attach registers change handlers on f's informers (call before
+// f.Start). When active is not nil, changes are only reported while it
+// returns true, so informers of clusters kept warm in the background stay
+// quiet.
+func (h *Hub) Attach(f informers.SharedInformerFactory, active func() bool) {
+	mark := func(kind string) {
+		if active == nil || active() {
+			h.mark(kind)
+		}
+	}
 	watch := func(inf cache.SharedIndexInformer, kind string) {
 		_, _ = inf.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 			AddFunc: func(_ any, initialList bool) {
 				if !initialList {
-					h.mark(kind)
+					mark(kind)
 				}
 			},
 			UpdateFunc: func(oldObj, newObj any) {
 				if resourceVersion(oldObj) != resourceVersion(newObj) {
-					h.mark(kind)
+					mark(kind)
 				}
 			},
-			DeleteFunc: func(any) { h.mark(kind) },
+			DeleteFunc: func(any) { mark(kind) },
 		})
 	}
 	watch(f.Core().V1().Nodes().Informer(), KindNodes)
 	watch(f.Core().V1().Pods().Informer(), KindPods)
 	watch(f.Apps().V1().Deployments().Informer(), KindDeployments)
 	watch(f.Core().V1().Events().Informer(), KindEvents)
-	f.Start(ctx.Done())
 }
 
 // AllKinds are every kind the hub reports; notify them all after a switch

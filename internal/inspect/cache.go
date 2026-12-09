@@ -1,0 +1,139 @@
+package inspect
+
+import (
+	"context"
+	"sync"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/informers"
+	appslisters "k8s.io/client-go/listers/apps/v1"
+	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/tools/cache"
+)
+
+// cached reads from shared informers (a local copy kept current by WATCH),
+// so views answer in microseconds instead of a round trip to the API
+// server. Until an informer has finished its first LIST, reads go to the
+// API server as before.
+type cached struct {
+	nodes  corelisters.NodeLister
+	pods   corelisters.PodLister
+	deps   appslisters.DeploymentLister
+	events corelisters.EventLister
+	synced map[string]cache.InformerSynced
+}
+
+// UseInformers makes the inspector read from f's informers once they have
+// synced. Call it before f.Start. It returns the inspector for chaining.
+func (in *Inspector) UseInformers(f informers.SharedInformerFactory) *Inspector {
+	n, p := f.Core().V1().Nodes(), f.Core().V1().Pods()
+	d, e := f.Apps().V1().Deployments(), f.Core().V1().Events()
+	in.cache = &cached{
+		nodes: n.Lister(), pods: p.Lister(), deps: d.Lister(), events: e.Lister(),
+		synced: map[string]cache.InformerSynced{
+			"nodes": n.Informer().HasSynced, "pods": p.Informer().HasSynced,
+			"deployments": d.Informer().HasSynced, "events": e.Informer().HasSynced,
+		},
+	}
+	return in
+}
+
+func (in *Inspector) fromCache(kind string) bool {
+	return in.cache != nil && in.cache.synced[kind]()
+}
+
+func (in *Inspector) listNodes(ctx context.Context) ([]corev1.Node, error) {
+	if in.fromCache("nodes") {
+		l, err := in.cache.nodes.List(labels.Everything())
+		return derefAll(l), err
+	}
+	r, err := in.cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return r.Items, nil
+}
+
+func (in *Inspector) listPods(ctx context.Context, ns string) ([]corev1.Pod, error) {
+	if in.fromCache("pods") {
+		if ns == "" {
+			l, err := in.cache.pods.List(labels.Everything())
+			return derefAll(l), err
+		}
+		l, err := in.cache.pods.Pods(ns).List(labels.Everything())
+		return derefAll(l), err
+	}
+	r, err := in.cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return r.Items, nil
+}
+
+func (in *Inspector) listDeployments(ctx context.Context, ns string) ([]appsv1.Deployment, error) {
+	if in.fromCache("deployments") {
+		if ns == "" {
+			l, err := in.cache.deps.List(labels.Everything())
+			return derefAll(l), err
+		}
+		l, err := in.cache.deps.Deployments(ns).List(labels.Everything())
+		return derefAll(l), err
+	}
+	r, err := in.cs.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return r.Items, nil
+}
+
+func (in *Inspector) listEvents(ctx context.Context, ns string, warningOnly bool) ([]corev1.Event, error) {
+	if in.fromCache("events") {
+		var l []*corev1.Event
+		var err error
+		if ns == "" {
+			l, err = in.cache.events.List(labels.Everything())
+		} else {
+			l, err = in.cache.events.Events(ns).List(labels.Everything())
+		}
+		return derefAll(l), err
+	}
+	opts := metav1.ListOptions{}
+	if warningOnly {
+		opts.FieldSelector = "type=" + corev1.EventTypeWarning
+	}
+	r, err := in.cs.CoreV1().Events(ns).List(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return r.Items, nil
+}
+
+// derefAll copies listed objects; the converters only read them, but the
+// cache's objects must never be handed out for mutation.
+func derefAll[T any](l []*T) []T {
+	out := make([]T, len(l))
+	for i, p := range l {
+		out[i] = *p
+	}
+	return out
+}
+
+// version is the API server's version, fetched once.
+type versionOnce struct {
+	mu sync.Mutex
+	v  string
+}
+
+func (in *Inspector) serverVersion() string {
+	in.ver.mu.Lock()
+	defer in.ver.mu.Unlock()
+	if in.ver.v == "" {
+		if v, err := in.cs.Discovery().ServerVersion(); err == nil {
+			in.ver.v = v.GitVersion
+		}
+	}
+	return in.ver.v
+}
