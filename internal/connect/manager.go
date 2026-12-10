@@ -36,6 +36,7 @@ type Manager struct {
 	keepAliveOnce sync.Once
 	assessC       assessCache
 	informersBusy atomic.Bool
+	activeScan    atomic.Bool
 
 	opts  kube.Options
 	paths onboard.Paths

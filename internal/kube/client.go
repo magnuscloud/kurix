@@ -8,6 +8,7 @@ package kube
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"sort"
 
@@ -49,6 +50,12 @@ func New(opts Options) (*Client, error) {
 	cfg.QPS = 20
 	cfg.Burst = 40
 
+	if isLoopback(cfg.Host) {
+		// An SSM tunnel: many large responses multiplexed over one HTTP/2
+		// connection through it break with "stream error ... INTERNAL_ERROR".
+		// One response per connection (HTTP/1.1) is what the tunnel carries well.
+		cfg.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	}
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("creating clientset: %w", err)
@@ -130,3 +137,14 @@ func restConfig(opts Options) (*rest.Config, string, error) {
 var ErrNoKubeconfig = errors.New("no Kubernetes cluster configured: no kubeconfig found " +
 	"(connect your EKS clusters with Connect AWS in the UI or `kurix aws login`, set KUBECONFIG, " +
 	"pass --kubeconfig or --context, or use --demo for the sample cluster)")
+
+// isLoopback reports whether the API server address is this machine, as it
+// is for a cluster reached through a local SSM tunnel.
+func isLoopback(host string) bool {
+	u, err := url.Parse(host)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	h := u.Hostname()
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}

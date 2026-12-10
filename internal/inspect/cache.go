@@ -3,6 +3,10 @@ package inspect
 import (
 	"context"
 	"sync"
+	"time"
+
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/pager"
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -50,8 +54,29 @@ func (in *Inspector) UseInformers(f informers.SharedInformerFactory) *Inspector 
 }
 
 func (in *Inspector) fromCache(kind string) bool {
-	return in.cache != nil && in.cache.synced[kind]()
+	if in.cache == nil {
+		return false
+	}
+	f := in.cache.synced[kind]
+	if f() {
+		return true
+	}
+	// The informer is still doing its first LIST. Wait for it instead of
+	// starting a second, competing LIST of the same objects: over an SSM
+	// tunnel two of them slow each other until both fail.
+	deadline := time.Now().Add(25 * time.Second)
+	for time.Now().Before(deadline) {
+		if f() {
+			return true
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return false
 }
+
+// pageSize bounds each direct LIST response, so no single reply is large
+// enough to stall or break a stream on a slow connection.
+const pageSize = 500
 
 func (in *Inspector) listNodes(ctx context.Context) ([]corev1.Node, error) {
 	if in.fromCache("nodes") {
@@ -74,11 +99,14 @@ func (in *Inspector) listPods(ctx context.Context, ns string) ([]corev1.Pod, err
 		l, err := in.cache.pods.Pods(ns).List(labels.Everything())
 		return derefAll(l), err
 	}
-	r, err := in.cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	return r.Items, nil
+	var out []corev1.Pod
+	err := pager.New(func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+		return in.cs.CoreV1().Pods(ns).List(ctx, o)
+	}).EachListItem(ctx, metav1.ListOptions{Limit: pageSize}, func(o runtime.Object) error {
+		out = append(out, *o.(*corev1.Pod))
+		return nil
+	})
+	return out, err
 }
 
 func (in *Inspector) listDeployments(ctx context.Context, ns string) ([]appsv1.Deployment, error) {
@@ -90,11 +118,14 @@ func (in *Inspector) listDeployments(ctx context.Context, ns string) ([]appsv1.D
 		l, err := in.cache.deps.Deployments(ns).List(labels.Everything())
 		return derefAll(l), err
 	}
-	r, err := in.cs.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	return r.Items, nil
+	var out []appsv1.Deployment
+	err := pager.New(func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+		return in.cs.AppsV1().Deployments(ns).List(ctx, o)
+	}).EachListItem(ctx, metav1.ListOptions{Limit: pageSize}, func(o runtime.Object) error {
+		out = append(out, *o.(*appsv1.Deployment))
+		return nil
+	})
+	return out, err
 }
 
 func (in *Inspector) listEvents(ctx context.Context, ns string, warningOnly bool) ([]corev1.Event, error) {
@@ -112,11 +143,15 @@ func (in *Inspector) listEvents(ctx context.Context, ns string, warningOnly bool
 	if warningOnly {
 		opts.FieldSelector = "type=" + corev1.EventTypeWarning
 	}
-	r, err := in.cs.CoreV1().Events(ns).List(ctx, opts)
-	if err != nil {
-		return nil, err
-	}
-	return r.Items, nil
+	opts.Limit = pageSize
+	var out []corev1.Event
+	err := pager.New(func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+		return in.cs.CoreV1().Events(ns).List(ctx, o)
+	}).EachListItem(ctx, opts, func(o runtime.Object) error {
+		out = append(out, *o.(*corev1.Event))
+		return nil
+	})
+	return out, err
 }
 
 func (in *Inspector) listJobs(ctx context.Context) ([]batchv1.Job, error) {

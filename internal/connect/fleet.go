@@ -48,14 +48,20 @@ func (m *Manager) Fleet(ctx context.Context, scan bool) (*fleet.Overview, error)
 	if started {
 		go m.scanFleet(list)
 	} else if !scanning && activeIdx >= 0 {
-		// Keep the cluster in use current without a full scan.
-		c := &clusters[activeIdx]
-		if !c.Scanned || c.ScannedAt == nil || time.Since(*c.ScannedAt) > fleetStale {
-			fleet.Scan(ctx, c, func(context.Context) (*inspect.Inspector, func(), error) {
-				in, err := m.Current()
-				return in, nil, err
-			})
-			m.store(*c)
+		// Keep the cluster in use current without a full scan, in the
+		// background: the page gets what is known at once.
+		c := clusters[activeIdx]
+		if (!c.Scanned || c.ScannedAt == nil || time.Since(*c.ScannedAt) > fleetStale) && m.activeScan.CompareAndSwap(false, true) {
+			go func() {
+				defer m.activeScan.Store(false)
+				bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer cancel()
+				fleet.Scan(bg, &c, func(context.Context) (*inspect.Inspector, func(), error) {
+					in, err := m.Current()
+					return in, nil, err
+				})
+				m.store(c)
+			}()
 		}
 	}
 	o := fleet.Summarise(clusters)
