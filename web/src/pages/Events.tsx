@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { age, matches } from "../lib/format";
 import { useApi } from "../lib/useApi";
 import { useChanged } from "../lib/useChanged";
+import { ObjectRefLink } from "../components/ResourceLink";
 
 export function Events() {
   const [ns] = useNamespace();
@@ -64,7 +65,7 @@ export function Events() {
                   </td>
                   <td>{e.namespace || "-"}</td>
                   <td>{e.reason}</td>
-                  <td className="mono">{e.object}</td>
+                  <td className="mono"><ObjectRefLink object={e.object} namespace={e.namespace} /></td>
                   <td className="num">{e.count}</td>
                   <td className="msg">{e.message}</td>
                 </tr>

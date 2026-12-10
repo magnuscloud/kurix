@@ -6,6 +6,7 @@ import { api, objectPath } from "../lib/api";
 import { age } from "../lib/format";
 import type { ConfigItem } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { ResourceLink } from "../components/ResourceLink";
 
 // Each tab loads its own data when it opens (not with the namespace), so the
 // namespace itself appears quickly even over a slow tunnel. All read-only.
@@ -25,6 +26,15 @@ function Loaded<T>({
 function Unreadable({ list }: { list?: string[] }) {
   if (!list?.length) return null;
   return <div className="alert">Kurix may not read {list.join(", ")} with these credentials.</div>;
+}
+
+function pods(names: string[], ns: string) {
+  return names.map((n, i) => (
+    <span key={n}>
+      {i > 0 && ", "}
+      <ResourceLink kind="Pod" namespace={ns} name={n} />
+    </span>
+  ));
 }
 
 const bytesText = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(1)} MiB`);
@@ -56,7 +66,7 @@ function ItemTable({ items, type, ns, secret }: { items: ConfigItem[]; type: str
             <td className="mono small">{c.keys.join(", ") || "-"}</td>
             <td className="num">{bytesText(c.bytes)}</td>
             <td className="small">
-              {c.usedBy.length === 0 ? <span className="muted">not referenced by any pod</span> : c.usedBy.length <= 3 ? c.usedBy.join(", ") : `${c.usedBy.length} pods`}
+              {c.usedBy.length === 0 ? <span className="muted">not referenced by any pod</span> : c.usedBy.length <= 3 ? pods(c.usedBy, ns) : `${c.usedBy.length} pods`}
             </td>
             <td className="num">{age(c.createdAt)}</td>
           </tr>
@@ -153,7 +163,7 @@ export function NetworkTab({ ns }: { ns: string }) {
                 <tbody>
                   {d.policies.map((p) => (
                     <tr key={p.name}>
-                      <td className="mono">{p.name}</td>
+                      <td className="mono"><ResourceLink kind="NetworkPolicy" namespace={ns} name={p.name} /></td>
                       <td className="mono small">{p.podSelector}</td>
                       <td>{p.types.join(", ") || "-"}</td>
                       <td className="num">{p.ingressRules}</td>
@@ -212,7 +222,7 @@ export function StorageTab({ ns }: { ns: string }) {
                         {c.reclaimPolicy && <div className="muted">reclaim: {c.reclaimPolicy}</div>}
                       </td>
                       <td className="small">{c.source || "-"}</td>
-                      <td className="small">{c.usedBy.length ? c.usedBy.join(", ") : <span className="muted">not mounted</span>}</td>
+                      <td className="small">{c.usedBy.length ? pods(c.usedBy, ns) : <span className="muted">not mounted</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -255,7 +265,7 @@ export function AccessTab({ ns }: { ns: string }) {
                       <td>
                         <StatusBadge status={b.scope === "cluster" ? "warning" : "healthy"} label={b.scope === "cluster" ? "cluster" : "namespace"} />
                       </td>
-                      <td className="mono">{b.name}</td>
+                      <td className="mono"><ResourceLink kind={b.scope === "cluster" ? "ClusterRoleBinding" : "RoleBinding"} namespace={ns} name={b.name} /></td>
                       <td className="mono">{b.role}</td>
                       <td className="small">
                         {b.subjects.map((s) => (
@@ -270,7 +280,7 @@ export function AccessTab({ ns }: { ns: string }) {
           </div>
           <div className="card">
             <h2>Service accounts ({d.serviceAccounts.length})</h2>
-            <p className="mono small">{d.serviceAccounts.join(", ") || "none"}</p>
+            <p className="mono small">{d.serviceAccounts.length ? d.serviceAccounts.map((a, i) => <span key={a}>{i > 0 && ", "}<ResourceLink kind="ServiceAccount" namespace={ns} name={a} /></span>) : "none"}</p>
           </div>
         </>
       )}
@@ -313,7 +323,7 @@ export function UsageTab({ ns }: { ns: string }) {
                   {d.rows.map((r) => (
                     <tr key={`${r.pod}/${r.container}`}>
                       <td className="mono">
-                        {r.pod}
+                        <ResourceLink kind="Pod" namespace={ns} name={r.pod} />
                         <span className="muted"> / {r.container}</span>
                       </td>
                       <td className="num">{cpuText(r.cpuMilli)}</td>

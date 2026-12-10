@@ -11,6 +11,7 @@ import { api, objectPath, rcaPath } from "../lib/api";
 import { age, matches } from "../lib/format";
 import { useApi } from "../lib/useApi";
 import { useChanged } from "../lib/useChanged";
+import { ResourceLink } from "../components/ResourceLink";
 
 export function Pods() {
   const [ns] = useNamespace();
@@ -85,7 +86,7 @@ export function Pods() {
                       onClick={() => setOpen(open === key ? undefined : key)}
                     >
                       <td>{p.namespace}</td>
-                      <td className="mono">{p.name}</td>
+                      <td className="mono"><ResourceLink kind="Pod" namespace={p.namespace} name={p.name} /></td>
                       <td>
                         <StatusBadge status={p.status} label={p.phase} />
                       </td>

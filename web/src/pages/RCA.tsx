@@ -6,6 +6,7 @@ import { api, reportURL } from "../lib/api";
 import { age } from "../lib/format";
 import type { Cause, Citation, RCAReport, RCATarget } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { ObjectRefLink, ResourceLink } from "../components/ResourceLink";
 
 const SOURCE_LABEL: Record<string, string> = {
   log: "Log",
@@ -349,7 +350,7 @@ function Evidence({ r }: { r: RCAReport }) {
                     />
                   </td>
                   <td>{e.reason}</td>
-                  <td className="mono">{e.object}</td>
+                  <td className="mono"><ObjectRefLink object={e.object} namespace={e.namespace} /></td>
                   <td className="num">{e.count}</td>
                   <td>{e.message}</td>
                   <td className="num">{age(e.lastSeen)}</td>
@@ -373,7 +374,7 @@ function Evidence({ r }: { r: RCAReport }) {
           <tbody>
             {ev.pods.map((p) => (
               <tr key={p.pod.name}>
-                <td className="mono">{p.pod.name}</td>
+                <td className="mono"><ResourceLink kind="Pod" namespace={p.pod.namespace} name={p.pod.name} /></td>
                 <td>
                   <StatusBadge status={p.pod.status} label={p.pod.phase} />
                 </td>

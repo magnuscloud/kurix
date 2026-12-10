@@ -4,6 +4,7 @@ import { Empty, Page } from "../components/Page";
 import { StatusBadge } from "../components/StatusBadge";
 import { api, findingTarget, rcaPath, reportURL } from "../lib/api";
 import { useApi } from "../lib/useApi";
+import { ResourceLink } from "../components/ResourceLink";
 
 /** Problems Kurix can diagnose, and a form to diagnose any workload. */
 export function Diagnose() {
@@ -58,8 +59,10 @@ export function Diagnose() {
                     <StatusBadge status={f.severity} />
                   </td>
                   <td>
-                    <span className="muted">{t.kind}</span> {t.namespace}/
-                    {t.name}
+                    <span className="muted">{t.kind}</span>{" "}
+                    <ResourceLink kind={t.kind} namespace={t.namespace} name={t.name}>
+                      {t.namespace}/{t.name}
+                    </ResourceLink>
                   </td>
                   <td>{f.message}</td>
                   <td>

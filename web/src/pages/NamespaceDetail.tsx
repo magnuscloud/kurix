@@ -8,6 +8,7 @@ import type { AssessFinding, NamespaceDetail as Detail } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { ConfigTab, NetworkTab, StorageTab, AccessTab, UsageTab } from "./NamespaceTabs";
 import { FindingDetail, resourceText, SeverityBadge } from "./Assessment";
+import { ObjectRefLink, ResourceLink } from "../components/ResourceLink";
 
 type Tab = "workloads" | "pods" | "services" | "events" | "quotas" | "config" | "network" | "storage" | "access" | "usage" | "findings";
 
@@ -153,7 +154,7 @@ function Workloads({ d }: { d: Detail }) {
           {d.workloadList.map((w) => (
             <tr key={`${w.kind}/${w.name}`}>
               <td>{w.kind}</td>
-              <td className="mono">{w.name}</td>
+              <td className="mono"><ResourceLink kind={w.kind} namespace={d.name} name={w.name} /></td>
               <td title={w.message}>
                 <StatusBadge status={w.status} />
                 {w.message && <div className="muted small">{w.message}</div>}
@@ -196,7 +197,7 @@ function Pods({ d }: { d: Detail }) {
         <tbody>
           {d.podList.map((p) => (
             <tr key={p.name}>
-              <td className="mono">{p.name}</td>
+              <td className="mono"><ResourceLink kind="Pod" namespace={d.name} name={p.name} /></td>
               <td>
                 <StatusBadge status={p.status} label={p.phase} />
               </td>
@@ -238,7 +239,7 @@ function Services({ d }: { d: Detail }) {
         <tbody>
           {d.serviceList.map((s) => (
             <tr key={s.name}>
-              <td className="mono">{s.name}</td>
+              <td className="mono"><ResourceLink kind="Service" namespace={d.name} name={s.name} /></td>
               <td>{s.type}</td>
               <td className="mono">{s.clusterIP || "-"}</td>
               <td className="mono">{s.ports.join(", ") || "-"}</td>
@@ -290,7 +291,7 @@ function Events({ d }: { d: Detail }) {
                   <StatusBadge status={e.type === "Warning" ? "warning" : "healthy"} label={e.type} />
                 </td>
                 <td>{e.reason}</td>
-                <td className="mono">{e.object}</td>
+                <td className="mono"><ObjectRefLink object={e.object} namespace={d.name} /></td>
                 <td>{e.message}</td>
                 <td className="num">{e.count}</td>
                 <td className="num">{age(e.lastSeen)}</td>
@@ -314,7 +315,7 @@ function Quotas({ d }: { d: Detail }) {
           d.quotas.map((q) => (
             <div key={q.name}>
               <h3>
-                {q.name} <StatusBadge status={q.status} />
+                <ResourceLink kind="ResourceQuota" namespace={d.name} name={q.name} /> <StatusBadge status={q.status} />
               </h3>
               <table>
                 <thead>
@@ -347,7 +348,7 @@ function Quotas({ d }: { d: Detail }) {
         ) : (
           d.limitRanges.map((l) => (
             <Fragment key={l.name}>
-              <h3>{l.name}</h3>
+              <h3><ResourceLink kind="LimitRange" namespace={d.name} name={l.name} /></h3>
               <table>
                 <thead>
                   <tr>
@@ -418,7 +419,7 @@ function Findings({
                         <StatusBadge status={f.severity} />
                       </td>
                       <td>
-                        <span className="muted">{f.kind}</span> {f.name.slice(f.name.indexOf("/") + 1)}
+                        <span className="muted">{f.kind}</span> <ResourceLink kind={f.kind} namespace={d.name} name={f.name.slice(f.name.indexOf("/") + 1)} />
                         {t && (
                           <div>
                             <Link className="diag-link" to={rcaPath(t)}>
@@ -474,7 +475,7 @@ function Findings({
                       </td>
                       <td>{f.area}</td>
                       <td className="mono">
-                        {f.resource.kind} {f.resource.name}
+                        {f.resource.kind} <ResourceLink kind={f.resource.kind} namespace={f.resource.namespace} name={f.resource.name} />
                       </td>
                       <td>{f.title}</td>
                     </tr>

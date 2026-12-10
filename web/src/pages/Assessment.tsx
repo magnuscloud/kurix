@@ -7,6 +7,7 @@ import { api, assessReportURL, DIAGNOSABLE, rcaPath } from "../lib/api";
 import { matches } from "../lib/format";
 import type { AssessArea, AssessFinding, AssessResource, AssessSeverity, CheckResult } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { ResourceLink } from "../components/ResourceLink";
 
 const SEV_TONE: Record<AssessSeverity, string> = { High: "critical", Medium: "warning", Low: "unknown" };
 const SEV_RANK: Record<AssessSeverity, number> = { High: 3, Medium: 2, Low: 1 };
@@ -148,7 +149,7 @@ export function Assessment({ title, subtitle, areas }: Props) {
                             {f.check}
                           </td>
                           <td>
-                            <span className="muted">{f.resource.kind}</span> {resourceText(f.resource)}
+                            <span className="muted">{f.resource.kind}</span> <ResourceLink kind={f.resource.kind} namespace={f.resource.namespace} name={f.resource.name}>{resourceText(f.resource)}</ResourceLink>
                           </td>
                           <td>
                             <strong className="finding-title">{f.title}</strong>

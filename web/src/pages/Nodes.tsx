@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { age, matches, memory } from "../lib/format";
 import { useApi } from "../lib/useApi";
 import { useChanged } from "../lib/useChanged";
+import { ResourceLink } from "../components/ResourceLink";
 
 export function Nodes() {
   const [q, setQ] = useState("");
@@ -37,7 +38,7 @@ export function Nodes() {
             <tbody>
               {rows.map((n) => (
                 <tr key={n.name} className={changed.has(n.name) ? "changed" : ""}>
-                  <td className="mono">{n.name}</td>
+                  <td className="mono"><ResourceLink kind="Node" name={n.name} /></td>
                   <td>
                     <StatusBadge status={n.status} label={n.ready ? (n.unschedulable ? "Ready, cordoned" : "Ready") : "NotReady"} />
                   </td>

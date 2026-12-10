@@ -7,6 +7,7 @@ import { api, rcaPath } from "../lib/api";
 import { age, matches } from "../lib/format";
 import { useApi } from "../lib/useApi";
 import { useChanged } from "../lib/useChanged";
+import { ResourceLink } from "../components/ResourceLink";
 
 export function Deployments() {
   const [ns] = useNamespace();
@@ -52,7 +53,7 @@ export function Deployments() {
               {rows.map((d) => (
                 <tr key={`${d.namespace}/${d.name}`} className={changed.has(`${d.namespace}/${d.name}`) ? "changed" : ""}>
                   <td>{d.namespace}</td>
-                  <td className="mono">{d.name}</td>
+                  <td className="mono"><ResourceLink kind="Deployment" namespace={d.namespace} name={d.name} /></td>
                   <td>
                     <StatusBadge status={d.status} />
                   </td>

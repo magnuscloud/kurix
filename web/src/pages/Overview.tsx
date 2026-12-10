@@ -4,6 +4,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { api, findingTarget, rcaPath, reportURL } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useChanged } from "../lib/useChanged";
+import { ResourceLink } from "../components/ResourceLink";
 
 function Stat({
   label,
@@ -175,7 +176,7 @@ export function Overview() {
                           <StatusBadge status={f.severity} />
                         </td>
                         <td>
-                          <span className="muted">{f.kind}</span> {f.name}
+                          <span className="muted">{f.kind}</span> {(() => { const i = f.name.indexOf("/"); return i < 0 ? <ResourceLink kind={f.kind} name={f.name} /> : <ResourceLink kind={f.kind} namespace={f.name.slice(0, i)} name={f.name.slice(i + 1)}>{f.name}</ResourceLink>; })()}
                           {(() => {
                             const t = findingTarget(f);
                             return t ? (
