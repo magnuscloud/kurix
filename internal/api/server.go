@@ -126,6 +126,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/explore/list", s.exploreList)
 	mux.HandleFunc("GET /api/v1/explore/describe", s.exploreDescribe)
 	mux.HandleFunc("GET /api/v1/explore/yaml", s.exploreYAML)
+	mux.HandleFunc("GET /api/v1/metrics/status", s.metricsStatus)
+	mux.HandleFunc("GET /api/v1/metrics/chart", s.metricsChart)
 	mux.HandleFunc("GET /api/v1/logs", s.logs)
 	mux.HandleFunc("GET /api/v1/watch", s.watch)
 	mux.HandleFunc("GET /api/v1/rca", s.rca)
@@ -223,6 +225,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	_, body["clusters"] = s.insp.(Fleet)
 	_, body["namespaces"] = s.insp.(NamespaceViewer)
 	_, body["explore"] = s.insp.(currentInspector)
+	_, body["charts"] = s.insp.(currentInspector)
 	if u, ok := s.insp.(inspect.Unavailable); ok {
 		body["connected"] = false
 		body["connectionError"] = u.Reason.Error()

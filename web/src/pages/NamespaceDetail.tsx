@@ -8,9 +8,10 @@ import type { AssessFinding, NamespaceDetail as Detail } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { ConfigTab, NetworkTab, StorageTab, AccessTab, UsageTab } from "./NamespaceTabs";
 import { FindingDetail, resourceText, SeverityBadge } from "./Assessment";
+import { MetricCharts } from "../components/MetricCharts";
 import { ObjectRefLink, ResourceLink } from "../components/ResourceLink";
 
-type Tab = "workloads" | "pods" | "services" | "events" | "quotas" | "config" | "network" | "storage" | "access" | "usage" | "findings";
+type Tab = "workloads" | "pods" | "services" | "events" | "quotas" | "config" | "network" | "storage" | "access" | "usage" | "metrics" | "findings";
 
 const isSystem = (n: string) => n.startsWith("kube-") || n.endsWith("-system");
 
@@ -94,6 +95,7 @@ export function NamespaceDetail() {
                 ["events", `Events (${d.events.length})`],
                 ["quotas", `Quotas and limits (${d.quotas.length + d.limitRanges.length})`],
                 ["usage", "Usage"],
+                ["metrics", "Metrics"],
                 ["config", "Config and secrets"],
                 ["network", "Ingress and policies"],
                 ["storage", "Storage"],
@@ -113,6 +115,7 @@ export function NamespaceDetail() {
           {tab === "events" && <Events d={d} />}
           {tab === "quotas" && <Quotas d={d} />}
           {tab === "usage" && <UsageTab ns={name} />}
+          {tab === "metrics" && <MetricCharts target={{ scope: "namespace", namespace: name }} />}
           {tab === "config" && <ConfigTab ns={name} />}
           {tab === "network" && <NetworkTab ns={name} />}
           {tab === "storage" && <StorageTab ns={name} />}

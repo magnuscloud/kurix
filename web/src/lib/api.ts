@@ -31,6 +31,13 @@ import type {
   SetupStatus,
   SSOConfig,
 } from "./types";
+import type {
+  MetricChart,
+  MetricRange,
+  MetricTarget,
+  MetricUnavailable,
+  MetricsStatus,
+} from "./metrics";
 
 const BASE = "/api/v1";
 
@@ -356,6 +363,19 @@ export const api = {
       { type, namespace, name, managed: managed ? 1 : undefined },
       signal,
     ),
+  metricsStatus: (signal?: AbortSignal) =>
+    get<MetricsStatus>("/metrics/status", {}, signal),
+  metricsChart: (
+    t: MetricTarget,
+    metric: string,
+    range: MetricRange,
+    signal?: AbortSignal,
+  ) =>
+    get<MetricChart | MetricUnavailable>(
+      "/metrics/chart",
+      { ...t, metric, range },
+      signal,
+    ),
   explain: (t: RCATarget, signal?: AbortSignal) =>
     get<{ provider: string; markdown: string }>(
       "/explain",
@@ -468,6 +488,14 @@ export const setup = {
     post<{ ok: boolean }>("/setup/aws/clusters/save", c),
   removeCluster: (id: string) =>
     post<{ ok: boolean }>("/setup/aws/clusters/remove", { id }),
+  metricsConfig: (context: string, signal?: AbortSignal) =>
+    get<{ context: string; target: string }>(
+      "/setup/metrics/config",
+      { context },
+      signal,
+    ),
+  setMetricsConfig: (context: string, target: string) =>
+    post<{ ok: boolean }>("/setup/metrics/config", { context, target }),
   contexts: (signal?: AbortSignal) =>
     get<{ contexts: ContextInfo[]; active: string }>(
       "/setup/contexts",

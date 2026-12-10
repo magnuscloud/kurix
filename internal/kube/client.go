@@ -18,6 +18,7 @@ import (
 
 	"github.com/magnuscloud/kurix/internal/explore"
 	"github.com/magnuscloud/kurix/internal/inspect"
+	"github.com/magnuscloud/kurix/internal/metrics"
 )
 
 // Options selects which cluster to talk to.
@@ -169,6 +170,11 @@ func (c *Client) Inspector() *inspect.Inspector {
 	if c.Config != nil {
 		if be, err := explore.NewKubeBackend(c.Config); err == nil {
 			in.WithExplorer(explore.New(be))
+		}
+		if hc, err := rest.HTTPClientFor(c.Config); err == nil {
+			if base, _, err := rest.DefaultServerUrlFor(c.Config); err == nil {
+				in.WithCharts(metrics.New(c.ContextName, hc, base, metrics.DefaultConfig()))
+			}
 		}
 	}
 	return in

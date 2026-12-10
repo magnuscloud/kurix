@@ -141,6 +141,8 @@ export interface Info {
   namespaces?: boolean;
   /** The resource explorer (any resource type, describe, YAML, logs) is available. */
   explore?: boolean;
+  /** History charts (Prometheus) can be asked for. */
+  charts?: boolean;
 }
 
 // ---- Setup: AWS SSO and EKS discovery -------------------------------------

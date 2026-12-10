@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { MetricCharts } from "../components/MetricCharts";
+import { targetOf } from "../lib/metrics";
 import { LogViewer } from "../components/LogViewer";
 import { Page } from "../components/Page";
 import { api, objectPath, rcaPath, DIAGNOSABLE } from "../lib/api";
@@ -8,7 +10,7 @@ import { age } from "../lib/format";
 import { useApi } from "../lib/useApi";
 import type { Description } from "../lib/types";
 
-type Tab = "describe" | "yaml" | "logs";
+type Tab = "describe" | "yaml" | "logs" | "metrics";
 
 /** Describe, YAML and (for pods) live logs of one object. Read-only. */
 export function ResourceDetail() {
@@ -17,8 +19,9 @@ export function ResourceDetail() {
   const d = useApi((s) => api.describe(type, ns, name, s), [type, ns, name], 15_000);
   const desc = d.data;
   const isPod = desc?.type.kind === "Pod" && !desc.type.group;
+  const mtarget = desc ? targetOf(desc.type.kind, desc.type.group ?? "", ns, name) : undefined;
   const wanted = params.get("tab") as Tab | null;
-  const tab: Tab = wanted === "yaml" ? "yaml" : wanted === "logs" && (isPod || !desc) ? "logs" : "describe";
+  const tab: Tab = wanted === "yaml" ? "yaml" : wanted === "metrics" && (mtarget || !desc) ? "metrics" : wanted === "logs" && (isPod || !desc) ? "logs" : "describe";
   const setTab = (t: Tab) => {
     const next = new URLSearchParams(params);
     if (t === "describe") next.delete("tab");
@@ -54,13 +57,14 @@ export function ResourceDetail() {
       }
     >
       <div className="tabs" role="tablist">
-        {(["describe", "yaml", ...(isPod || wanted === "logs" ? ["logs"] : [])] as Tab[]).map((t) => (
+        {(["describe", ...(mtarget ? ["metrics"] : []), "yaml", ...(isPod || wanted === "logs" ? ["logs"] : [])] as Tab[]).map((t) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
             {t === "yaml" ? "YAML" : t[0].toUpperCase() + t.slice(1)}
           </button>
         ))}
       </div>
       {tab === "describe" && desc && <Describe d={desc} />}
+      {tab === "metrics" && mtarget && <MetricCharts target={mtarget} />}
       {tab === "yaml" && <YAMLView type={type} ns={ns} name={name} />}
       {tab === "logs" && ns && desc?.containers && (
         <LogViewer namespace={ns} pod={name} containers={desc.containers} initialContainer={params.get("container") ?? undefined} />

@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { age } from "../lib/format";
-import { setup } from "../lib/api";
+import { clearShared, setup } from "../lib/api";
 import { bastionLabel, looksLikeRegion } from "../lib/setup";
 import type { Access, Account, FleetCluster, SavedCluster } from "../lib/types";
 import { StatusBadge } from "./StatusBadge";
@@ -599,6 +599,7 @@ function ClusterConfig({
           That is not an EC2 or managed instance ID (i-… or mi-…).
         </p>
       )}
+      <PrometheusConfig context={c.context} />
       <ErrorLine error={error} />
       <div className="form-row">
         <button
@@ -622,6 +623,53 @@ function ClusterConfig({
           AWS.
         </span>
       </div>
+    </div>
+  );
+}
+
+/** Which Prometheus service draws this cluster's charts; empty means find it automatically. */
+function PrometheusConfig({ context }: { context: string }) {
+  const cur = useApi((s) => setup.metricsConfig(context, s), [context], 0);
+  const [value, setValue] = useState<string>();
+  const [msg, setMsg] = useState<string>();
+  const [error, setError] = useState<string>();
+  const shown = value ?? cur.data?.target ?? "";
+  const save = async (target: string) => {
+    setError(undefined);
+    try {
+      await setup.setMetricsConfig(context, target);
+      setValue(undefined);
+      cur.reload();
+      clearShared();
+      window.dispatchEvent(new Event("kurix:refresh"));
+      setMsg(target ? "Saved. Charts will use it." : "Back to automatic discovery.");
+    } catch (e) {
+      setMsg(undefined);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <div className="form-row">
+      <label>
+        Prometheus for charts{" "}
+        <input
+          style={{ minWidth: 300 }}
+          placeholder="Automatic, or namespace/service:port (monitoring/prometheus-server:80)"
+          value={shown}
+          spellCheck={false}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </label>
+      <button type="button" className="btn" disabled={shown === (cur.data?.target ?? "")} onClick={() => void save(shown.trim())}>
+        Save Prometheus
+      </button>
+      {cur.data?.target && (
+        <button type="button" className="btn" onClick={() => void save("")}>
+          Use automatic
+        </button>
+      )}
+      {msg && <span className="muted small">{msg}</span>}
+      <ErrorLine error={error} />
     </div>
   );
 }

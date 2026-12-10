@@ -7,9 +7,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/magnuscloud/kurix/internal/metrics"
 	"github.com/magnuscloud/kurix/internal/onboard"
 )
 
@@ -157,6 +159,33 @@ func (s *Service) Handler() http.Handler {
 		}
 		reply(w, map[string]bool{"ok": true}, s.RemoveCluster(in.ID))
 	})
+	// Which Prometheus service draws a cluster's charts (a small local file,
+	// nothing in the cluster). An empty value goes back to discovery.
+	mux.HandleFunc("GET "+Prefix+"metrics/config", func(w http.ResponseWriter, r *http.Request) {
+		cfg := s.promConfig()
+		writeJSON(w, http.StatusOK, map[string]string{"context": r.URL.Query().Get("context"), "target": cfg.Get(r.URL.Query().Get("context"))})
+	})
+	mux.HandleFunc("POST "+Prefix+"metrics/config", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Context string `json:"context"`
+			Target  string `json:"target"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		in.Target = strings.TrimSpace(in.Target)
+		if in.Context == "" {
+			reply(w, nil, errors.New("context is required"))
+			return
+		}
+		if in.Target != "" {
+			if _, err := metrics.ParseTarget(in.Target); err != nil {
+				reply(w, nil, err)
+				return
+			}
+		}
+		reply(w, map[string]bool{"ok": true}, s.promConfig().Set(in.Context, in.Target))
+	})
 	mux.HandleFunc("GET "+Prefix+"contexts", func(w http.ResponseWriter, _ *http.Request) {
 		list, err := s.Conn.Contexts()
 		if err != nil {
@@ -261,4 +290,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Service) promConfig() *metrics.Config {
+	return &metrics.Config{Path: filepath.Join(s.Paths.Home, "prometheus.json")}
 }

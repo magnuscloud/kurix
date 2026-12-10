@@ -3,6 +3,7 @@ package inspect
 import (
 	"bufio"
 	"context"
+	"github.com/magnuscloud/kurix/internal/metrics"
 	"io"
 	"time"
 
@@ -165,3 +166,12 @@ func (in *Inspector) StreamLogs(ctx context.Context, o LogStreamOptions, emit fu
 	}
 	return nil
 }
+
+// WithCharts gives the inspector a source of history charts (Prometheus).
+func (in *Inspector) WithCharts(m *metrics.Service) *Inspector {
+	in.charts = m
+	return in
+}
+
+// Charts is the history chart service, or nil when there is none.
+func (in *Inspector) Charts() *metrics.Service { return in.charts }

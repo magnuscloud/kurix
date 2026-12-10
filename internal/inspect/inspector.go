@@ -3,6 +3,7 @@ package inspect
 import (
 	"context"
 	"fmt"
+	"github.com/magnuscloud/kurix/internal/metrics"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ type Inspector struct {
 	stream  LogStreamFunc     // nil: stream logs from the API server
 	explore *explore.Explorer // nil: no resource explorer
 	metrics MetricsFunc       // nil: read the cluster's metrics API
+	charts  *metrics.Service  // nil: no history charts
 }
 
 // New returns an Inspector. contextName and server are informational only.
