@@ -384,8 +384,12 @@ function SSOSignIn({
   st: SetupStatus;
   onChange: () => void;
 }) {
-  const [startUrl, setStartUrl] = useState(st.sso.startUrl);
-  const [region, setRegion] = useState(st.sso.region);
+  const [startUrl, setStartUrl] = useState(
+    st.sso.startUrl || st.suggestedSso?.startUrl || "",
+  );
+  const [region, setRegion] = useState(
+    st.sso.region || st.suggestedSso?.region || "",
+  );
   const [editing, setEditing] = useState(!st.sso.startUrl);
   const [error, setError] = useState<string>();
   const [working, setWorking] = useState(false);

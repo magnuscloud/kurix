@@ -41,6 +41,9 @@ type Discoverer struct {
 	Progress       func(Progress)
 	// STS gives the credentials of accounts signed in with pasted keys.
 	STS func(accountID string) aws.CredentialsProvider
+	// Hints are Wayfinder client files, when the person has them: the
+	// bastion they name for a cluster or account is tried first.
+	Hints *WayfinderHints
 
 	expired atomic.Bool // the SSO sign-in ran out during the scan
 }
@@ -253,6 +256,9 @@ func (d *Discoverer) scanRegion(ctx context.Context, a Account, region string, c
 				c.Notes = append(c.Notes, "could not search for bastion hosts: "+err.Error())
 			} else {
 				c.Bastions = rankBastions(ins, c)
+				if id, name := d.Hints.BastionFor(c.AccountID, c.Name); id != "" || name != "" {
+					c.Bastions = pinBastion(c.Bastions, ins, id, name)
+				}
 			}
 		}
 		recommend(&c)

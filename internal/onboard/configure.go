@@ -295,6 +295,9 @@ func MergeClusters(fresh, saved []Cluster) []Cluster {
 		seen[c.ID] = true
 		if o, ok := old[c.ID]; ok && o.Configured {
 			c.Access, c.Bastion, c.LocalPort, c.Context, c.Configured = o.Access, o.Bastion, o.LocalPort, o.Context, true
+			if c.Access == AccessSSM && len(c.Bastions) > 0 && c.Bastions[0].Score >= 10000 {
+				c.Bastion = c.Bastions[0].ID // the one a Wayfinder client file names wins
+			}
 		}
 	}
 	for _, o := range saved {

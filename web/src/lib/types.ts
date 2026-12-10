@@ -188,6 +188,9 @@ export interface DiscoveryJob {
 }
 
 export interface SetupStatus {
+  /** Wayfinder client files Kurix read, and the SSO they name. */
+  wayfinder?: string[];
+  suggestedSso?: SSOConfig;
   tools: Tool[] | null;
   sso: SSOConfig;
   signedIn: boolean;

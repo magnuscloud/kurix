@@ -93,6 +93,10 @@ type Status struct {
 	ScannedAt  *time.Time        `json:"scannedAt,omitempty"`
 	// STS lists accounts signed in with pasted credentials.
 	STS []STSStatus `json:"sts"`
+	// Wayfinder: client files found, and the SSO they name (offered when
+	// none is set up yet).
+	Wayfinder []string           `json:"wayfinder,omitempty"`
+	Suggested *onboard.SSOConfig `json:"suggestedSso,omitempty"`
 }
 
 // STSStatus describes one account's pasted credentials (never the keys).
@@ -114,6 +118,13 @@ func (s *Service) status(ctx context.Context, withTools bool) (*Status, error) {
 	for _, c := range st.Clusters {
 		if c.Configured {
 			out.Configure++
+		}
+	}
+	if h := onboard.LoadWayfinder(); h != nil {
+		out.Wayfinder = h.Files
+		if st.SSO.StartURL == "" && h.SSO.StartURL != "" {
+			sso := h.SSO
+			out.Suggested = &sso
 		}
 	}
 	out.STS = []STSStatus{}
@@ -385,7 +396,24 @@ func (s *Service) Accounts(ctx context.Context, refresh bool) (*onboard.State, e
 	if err != nil {
 		return nil, err
 	}
+	known := map[string]bool{}
+	for _, a := range st.Accounts {
+		known[a.ID] = true
+	}
 	st.Accounts = onboard.MergeAccounts(fresh, st.Accounts, nil)
+	if h := onboard.LoadWayfinder(); h != nil {
+		// A new account is signed in with the role Wayfinder uses for it.
+		for i := range st.Accounts {
+			a := &st.Accounts[i]
+			if r := h.RoleFor(a.ID); r != "" && !known[a.ID] {
+				for _, have := range a.Roles {
+					if have == r {
+						a.Role = r
+					}
+				}
+			}
+		}
+	}
 	if err := onboard.SaveState(s.Paths, st); err != nil {
 		return nil, err
 	}
@@ -475,7 +503,8 @@ func (s *Service) StartDiscovery(ctx context.Context) error {
 
 	d := &onboard.Discoverer{
 		API: s.API, SSO: st.SSO, Token: s.Auth.TokenFunc(st.SSO), Regions: st.Regions,
-		STS: func(id string) aws.CredentialsProvider { return onboard.STSProvider(s.Paths, id) },
+		STS:   func(id string) aws.CredentialsProvider { return onboard.STSProvider(s.Paths, id) },
+		Hints: onboard.LoadWayfinder(),
 		Progress: func(p onboard.Progress) {
 			s.mu.Lock()
 			s.discovery.Progress = p
