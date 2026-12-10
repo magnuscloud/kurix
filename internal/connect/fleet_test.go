@@ -52,10 +52,17 @@ func TestFleetScansEveryContextInTheBackground(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A plain request refreshes only the active cluster.
+	// A plain request refreshes only the active cluster, in the background:
+	// it answers at once and a later request has the result.
 	o, err := m.Fleet(ctx, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for i := 0; i < 100 && !o.Clusters[0].Scanned; i++ {
+		time.Sleep(50 * time.Millisecond)
+		if o, err = m.Fleet(ctx, false); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if len(o.Clusters) != 2 || o.Clusters[0].Context != "dev" || !o.Clusters[0].Active || !o.Clusters[0].Scanned || o.Clusters[1].Scanned {
 		t.Fatalf("before scan: %+v", o.Clusters)
