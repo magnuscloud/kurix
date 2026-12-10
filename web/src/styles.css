@@ -335,3 +335,12 @@ pre.yaml.wrap div { white-space: pre-wrap; overflow-wrap: anywhere; }
 pre.yaml .ln { display: inline-block; width: 44px; padding-right: 12px; text-align: right; color: #64748b; user-select: none; }
 .yaml-hit { background: #854d0e; }
 @media (prefers-reduced-motion: reduce) { .log-state-streaming .live-dot { animation: none; } }
+
+.nav-group { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.nav-group-head { display: flex; align-items: center; gap: 6px; background: none; border: 0; color: #64748b; font: inherit; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 6px 10px; cursor: pointer; text-align: left; }
+.nav-group-head:hover { color: var(--side-text); }
+.chev { display: inline-block; transition: transform .15s; font-size: 10px; }
+.chev.closed { transform: rotate(-90deg); }
+.sidebar nav a { display: flex; align-items: center; justify-content: space-between; }
+.nav-count { margin-left: auto; background: #b91c1c; color: #fff; border-radius: 999px; font-size: 11px; font-weight: 700; padding: 1px 7px; min-width: 18px; text-align: center; }
+.sidebar nav { overflow-y: auto; }

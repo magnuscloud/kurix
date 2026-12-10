@@ -6,6 +6,7 @@ import { useApi } from "../lib/useApi";
 import { ContextSwitcher } from "./ContextSwitcher";
 import { NoCluster } from "./NoCluster";
 import { StatusBadge } from "./StatusBadge";
+import type { ClusterHealth } from "../lib/types";
 
 const ignore = () => {};
 // Warm a view's data when the pointer reaches its link, so the page is
@@ -17,60 +18,87 @@ const NAV: {
   prefetch: (ns?: string) => void;
   /** Shown only when the engine offers it (see /api/v1/info). */
   needs?: "assess" | "clusters" | "namespaces" | "explore";
+  group: string;
+  /** Problem count taken from the health summary already loaded. */
+  count?: (h: ClusterHealth) => number;
 }[] = [
   {
     to: "/",
+    group: "Cluster",
     label: "Overview",
     end: true,
     prefetch: () => void api.health().catch(ignore),
   },
   {
     to: "/namespaces",
+    group: "Cluster",
+    count: (h) =>
+      h.namespaces.filter(
+        (n) => n.unhealthyPods > 0 || n.unavailableDeployments > 0,
+      ).length,
     label: "Namespaces",
     needs: "namespaces",
     prefetch: () => void api.namespaces().catch(ignore),
   },
   {
     to: "/nodes",
+    group: "Cluster",
+    count: (h) => h.nodes.notReady + h.nodes.pressure,
     label: "Nodes",
     prefetch: () => void api.nodes().catch(ignore),
   },
   {
     to: "/pods",
+    group: "Workloads",
+    count: (h) => h.pods.unhealthy,
     label: "Pods",
     prefetch: (ns) => void api.pods(ns).catch(ignore),
   },
   {
     to: "/deployments",
+    group: "Workloads",
+    count: (h) => h.deployments.degraded + h.deployments.unavailable,
     label: "Deployments",
     prefetch: (ns) => void api.deployments(ns).catch(ignore),
   },
-  { to: "/events", label: "Events", prefetch: () => {} },
+  {
+    to: "/events",
+    group: "Workloads",
+    count: (h) => h.warningEvents,
+    label: "Events",
+    prefetch: () => {},
+  },
   {
     to: "/explore",
+    group: "Workloads",
     label: "Explorer",
     needs: "explore",
     prefetch: () => void api.exploreTypes().catch(ignore),
   },
   {
     to: "/rca",
+    group: "Diagnose",
+    count: (h) => h.findings.length,
     label: "Root cause",
     prefetch: () => void api.health().catch(ignore),
   },
   {
     to: "/network",
+    group: "Diagnose",
     label: "Networking",
     needs: "assess",
     prefetch: () => void api.assess().catch(ignore),
   },
   {
     to: "/security",
+    group: "Diagnose",
     label: "Security",
     needs: "assess",
     prefetch: () => void api.assess().catch(ignore),
   },
   {
     to: "/clusters",
+    group: "Manage",
     label: "Clusters",
     needs: "clusters",
     prefetch: () => void api.clusters().catch(ignore),
@@ -98,6 +126,45 @@ export function Layout() {
     return () => window.clearInterval(id);
   }, [connecting, reloadInfo]);
   const context = info.data?.context;
+  const { data: health } = useApi((s) => api.health(s), [context], 60_000, [
+    "nodes",
+    "pods",
+    "deployments",
+  ]);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("kurix.navCollapsed") || "{}");
+    } catch {
+      return {};
+    }
+  });
+  const toggle = (name: string) =>
+    setCollapsed((c) => {
+      const next = { ...c, [name]: !c[name] };
+      try {
+        localStorage.setItem("kurix.navCollapsed", JSON.stringify(next));
+      } catch {
+        /* storage unavailable */
+      }
+      return next;
+    });
+  const visible = NAV.filter((n) => !n.needs || info.data?.[n.needs]);
+  const groups = [
+    ...["Cluster", "Workloads", "Diagnose", "Manage"].map((name) => ({
+      name,
+      items: visible.filter((n) => n.group === name),
+    })),
+  ];
+  if (canSetup)
+    groups[3].items = [
+      ...groups[3].items,
+      {
+        to: "/setup",
+        label: "Connect AWS",
+        group: "Manage",
+        prefetch: () => {},
+      },
+    ];
 
   // Once a cluster is connected, load the main views in the background.
   useEffect(() => {
@@ -137,28 +204,50 @@ export function Layout() {
             </div>
           </div>
           <nav>
-            {NAV.filter((n) => !n.needs || info.data?.[n.needs]).map((n) => (
-              <NavLink
-                key={n.to}
-                to={n.to + suffix}
-                end={n.end}
-                onMouseEnter={() => ready && n.prefetch(ns ?? undefined)}
-                onFocus={() => ready && n.prefetch(ns ?? undefined)}
-                className={({ isActive }) => (isActive ? "active" : "")}
-              >
-                {n.label}
-              </NavLink>
-            ))}
-            {canSetup && (
-              <NavLink
-                to="/setup"
-                className={({ isActive }) =>
-                  `nav-setup${isActive ? " active" : ""}`
-                }
-              >
-                Connect AWS
-              </NavLink>
-            )}
+            {groups.map((g) => {
+              const closed = !!collapsed[g.name];
+              const total = g.items.reduce(
+                (a, n) => a + (n.count && health ? n.count(health) : 0),
+                0,
+              );
+              return (
+                <div className="nav-group" key={g.name}>
+                  <button
+                    type="button"
+                    className="nav-group-head"
+                    aria-expanded={!closed}
+                    onClick={() => toggle(g.name)}
+                  >
+                    <span className={`chev${closed ? " closed" : ""}`}>▾</span>
+                    {g.name}
+                    {closed && total > 0 && (
+                      <span className="nav-count">{total}</span>
+                    )}
+                  </button>
+                  {!closed &&
+                    g.items.map((n) => {
+                      const c = n.count && health ? n.count(health) : 0;
+                      return (
+                        <NavLink
+                          key={n.to}
+                          to={n.to + suffix}
+                          end={n.end}
+                          onMouseEnter={() =>
+                            ready && n.prefetch(ns ?? undefined)
+                          }
+                          onFocus={() => ready && n.prefetch(ns ?? undefined)}
+                          className={({ isActive }) =>
+                            isActive ? "active" : ""
+                          }
+                        >
+                          {n.label}
+                          {c > 0 && <span className="nav-count">{c}</span>}
+                        </NavLink>
+                      );
+                    })}
+                </div>
+              );
+            })}
           </nav>
           <div className="sidebar-foot">
             <span
