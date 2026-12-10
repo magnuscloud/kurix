@@ -27,6 +27,7 @@ type Inspector struct {
 	logs    LogFunc           // nil: read logs from the API server
 	stream  LogStreamFunc     // nil: stream logs from the API server
 	explore *explore.Explorer // nil: no resource explorer
+	metrics MetricsFunc       // nil: read the cluster's metrics API
 }
 
 // New returns an Inspector. contextName and server are informational only.

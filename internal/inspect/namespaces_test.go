@@ -2,7 +2,11 @@ package inspect
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -69,4 +73,66 @@ func TestNamespaceDetail(t *testing.T) {
 	if _, err := in.Namespace(context.Background(), "nope"); !errors.Is(err, ErrNamespaceNotFound) {
 		t.Errorf("want not found, got %v", err)
 	}
+}
+
+func TestNamespaceSections(t *testing.T) {
+	yes := true
+	objs := append(nsFixture(),
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "cfg"}, Data: map[string]string{"A": "12345"}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "pw"}, Type: corev1.SecretTypeOpaque, Data: map[string][]byte{"password": []byte("hunter2")}},
+		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "data"}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimPending}},
+		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "rb"}, RoleRef: rbacv1.RoleRef{Kind: "Role", Name: "r"},
+			Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: "app"}}},
+		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "crb-here"}, RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: "view"},
+			Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "shop", Name: "app"}}},
+		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "crb-elsewhere"}, RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: "view"},
+			Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "other", Name: "app"}}},
+		&networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "ing"}, Spec: networkingv1.IngressSpec{Rules: []networkingv1.IngressRule{{Host: "a.example.com",
+			IngressRuleValue: networkingv1.IngressRuleValue{HTTP: &networkingv1.HTTPIngressRuleValue{Paths: []networkingv1.HTTPIngressPath{{Path: "/",
+				Backend: networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{Name: "ghost", Port: networkingv1.ServiceBackendPort{Number: 80}}}}}}}}}}},
+	)
+	_ = yes
+	in := New(fake.NewSimpleClientset(objs...), "ctx", "srv").WithMetrics(func(context.Context, string) ([]PodMetrics, error) {
+		return []PodMetrics{{Name: "web-1", Containers: []ContainerMetrics{{Name: "c", CPU: "50m", Memory: "10485760"}}}}, nil
+	})
+	ctx := context.Background()
+	cfg := mustSection[*NamespaceConfig](t, in, "config")
+	if len(cfg.ConfigMaps) != 1 || cfg.ConfigMaps[0].Bytes != 5 || len(cfg.Secrets) != 1 || cfg.Secrets[0].Keys[0] != "password" || cfg.Secrets[0].Bytes != 7 {
+		t.Errorf("config: %+v", cfg)
+	}
+	if b, _ := json.Marshal(cfg); strings.Contains(string(b), "hunter2") {
+		t.Error("secret value leaked into JSON")
+	}
+	net := mustSection[*NamespaceNetwork](t, in, "network")
+	if len(net.Ingresses) != 1 || len(net.Ingresses[0].Warnings) < 1 {
+		t.Errorf("network: %+v", net)
+	}
+	if st := mustSection[*NamespaceStorage](t, in, "storage"); len(st.Claims) != 1 || st.Claims[0].Status != StatusWarning {
+		t.Errorf("storage: %+v", st)
+	}
+	ac := mustSection[*NamespaceAccess](t, in, "access")
+	if len(ac.Bindings) != 2 || ac.Bindings[0].Scope != "cluster" || ac.Bindings[1].Subjects[0] != "ServiceAccount shop/app" {
+		t.Errorf("access: %+v", ac.Bindings)
+	}
+	us := mustSection[*NamespaceUsage](t, in, "usage")
+	if !us.Available || len(us.Rows) != 1 || us.Rows[0].CPUMilli != 50 {
+		t.Errorf("usage: %+v", us)
+	}
+	// No metrics API (the fake has no REST client): reported, not an error.
+	nm := mustSection[*NamespaceUsage](t, New(fake.NewSimpleClientset(objs...), "c", "s"), "usage")
+	if nm.Available || nm.Reason == "" {
+		t.Errorf("want unavailable with a reason, got %+v", nm)
+	}
+	if _, err := in.NamespaceSection(ctx, "shop", "bogus"); !errors.Is(err, ErrUnknownSection) {
+		t.Errorf("bogus section: %v", err)
+	}
+}
+
+func mustSection[T any](t *testing.T, in *Inspector, section string) T {
+	t.Helper()
+	v, err := in.NamespaceSection(context.Background(), "shop", section)
+	if err != nil {
+		t.Fatal(section, err)
+	}
+	return v.(T)
 }

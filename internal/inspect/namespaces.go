@@ -14,6 +14,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 // NamespaceInfo is one row of the Namespaces view.
@@ -298,6 +299,10 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 	// Only this namespace is read: summarising every namespace of the cluster
 	// first (every service, pod and workload) made this view take a minute
 	// over a tunnel.
+	// Never wait long: whatever has not arrived in a few seconds is reported
+	// as unreadable and the rest is shown.
+	ctx, cancelAll := context.WithTimeout(ctx, nsReadTimeout)
+	defer cancelAll()
 	d := &NamespaceDetail{NamespaceInfo: NamespaceInfo{Name: name, Phase: string(corev1.NamespaceActive), Status: StatusHealthy}}
 	nsMissing := false
 	d.WorkloadList, d.PodList, d.ServiceList = []WorkloadInfo{}, []PodInfo{}, []ServiceInfo{}
@@ -350,7 +355,7 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		return err
 	})
 	read("deployments", func() error {
-		l, err := in.listDeployments(ctx, name)
+		l, err := in.nsDeployments(ctx, name)
 		for i := range l {
 			di := deploymentInfo(&l[i])
 			add(WorkloadInfo{Kind: "Deployment", Name: di.Name, Status: di.Status,
@@ -401,7 +406,7 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		return err
 	})
 	read("pods", func() error {
-		l, err := in.listPods(ctx, name)
+		l, err := in.nsPods(ctx, name)
 		mu.Lock()
 		defer mu.Unlock()
 		for i := range l {
@@ -472,21 +477,13 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		}
 		return err
 	})
-	var h *ClusterHealth
-	read("health", func() (err error) { h, err = in.Health(ctx); return })
 	wg.Wait()
 
-	if h != nil {
-		for _, f := range h.Findings {
-			if ns, _, ok := strings.Cut(f.Name, "/"); ok && ns == name && f.Kind != "Node" {
-				d.FindingList = append(d.FindingList, f)
-			}
-		}
-		for _, hn := range h.Namespaces {
-			if hn.Name == name {
-				d.Status = worse(d.Status, hn.Status)
-			}
-		}
+	// Findings come from this namespace's own pods and workloads, never from
+	// a cluster-wide health run (which lists every pod of the cluster).
+	d.FindingList = nsFindings(d)
+	for _, f := range d.FindingList {
+		d.Status = worse(d.Status, f.Severity)
 	}
 	if nsMissing && len(d.PodList) == 0 && len(d.WorkloadList) == 0 {
 		return nil, ErrNamespaceNotFound
@@ -657,3 +654,67 @@ func resourceList(r corev1.ResourceList) string {
 // cheapList is answered from the API server's own cache: nothing here needs a
 // consistent read from etcd, and over a tunnel the difference is seconds.
 var cheapList = metav1.ListOptions{ResourceVersion: "0"}
+
+// nsReadTimeout bounds how long a namespace view waits for the cluster.
+const nsReadTimeout = 8 * time.Second
+
+// nsPods lists one namespace's pods without ever waiting for, or starting,
+// a cluster-wide list: from the informer if it is ready, otherwise a
+// namespace-scoped list answered from the API server's cache.
+func (in *Inspector) nsPods(ctx context.Context, ns string) ([]corev1.Pod, error) {
+	if in.cache != nil && in.cache.synced["pods"]() {
+		l, err := in.cache.pods.Pods(ns).List(labels.Everything())
+		return derefAll(l), err
+	}
+	r, err := in.cs.CoreV1().Pods(ns).List(ctx, cheapList)
+	if err != nil {
+		return nil, err
+	}
+	return r.Items, nil
+}
+
+// nsDeployments is nsPods for Deployments.
+func (in *Inspector) nsDeployments(ctx context.Context, ns string) ([]appsv1.Deployment, error) {
+	if in.cache != nil && in.cache.synced["deployments"]() {
+		l, err := in.cache.deps.Deployments(ns).List(labels.Everything())
+		return derefAll(l), err
+	}
+	r, err := in.cs.AppsV1().Deployments(ns).List(ctx, cheapList)
+	if err != nil {
+		return nil, err
+	}
+	return r.Items, nil
+}
+
+// nsFindings explains what is unhealthy in the namespace from the pods,
+// workloads and Warning events already read for it.
+func nsFindings(d *NamespaceDetail) []Finding {
+	out := []Finding{}
+	warn := map[string][]string{} // Kind/name -> events, newest first
+	events := append([]EventInfo{}, d.Events...)
+	sort.Slice(events, func(i, j int) bool { return events[i].LastSeen.After(events[j].LastSeen) })
+	for _, e := range events {
+		if e.Type == corev1.EventTypeWarning && len(warn[e.Object]) < 3 {
+			warn[e.Object] = append(warn[e.Object], fmt.Sprintf("%s (×%d): %s", e.Reason, e.Count, e.Message))
+		}
+	}
+	for _, p := range d.PodList {
+		if p.Status == StatusHealthy {
+			continue
+		}
+		msg := firstNonEmpty(p.Message, p.Reason, p.Phase)
+		out = append(out, Finding{Severity: p.Status, Kind: "Pod", Name: d.Name + "/" + p.Name, Reason: p.Reason, Message: msg, Evidence: warn["Pod/"+p.Name]})
+	}
+	for _, w := range d.WorkloadList {
+		if w.Status == StatusHealthy || w.Kind == "Job" && w.Status != StatusCritical {
+			continue
+		}
+		msg := fmt.Sprintf("%s %s ready", w.Ready, w.Kind)
+		if w.Message != "" {
+			msg += ": " + w.Message
+		}
+		out = append(out, Finding{Severity: w.Status, Kind: w.Kind, Name: d.Name + "/" + w.Name, Reason: "Unavailable", Message: msg, Evidence: warn[w.Kind+"/"+w.Name]})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return severityRank(out[i].Severity) > severityRank(out[j].Severity) })
+	return out
+}

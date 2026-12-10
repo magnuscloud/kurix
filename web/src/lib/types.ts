@@ -745,3 +745,91 @@ export interface Description {
   eventsError?: string;
   masked?: boolean;
 }
+
+// ---- Namespace tabs (loaded lazily, one request each) ----------------------
+
+export interface ConfigItem {
+  name: string;
+  type?: string;
+  keys: string[];
+  bytes: number;
+  usedBy: string[];
+  immutable?: boolean;
+  createdAt: string;
+}
+export interface NamespaceConfig {
+  configMaps: ConfigItem[];
+  secrets: ConfigItem[];
+  unreadable?: string[];
+}
+export interface IngressInfo {
+  name: string;
+  class?: string;
+  hosts: string[];
+  rules: string[];
+  tls: string[];
+  address: string[];
+  warnings?: string[];
+  createdAt: string;
+}
+export interface NetworkPolicyInfo {
+  name: string;
+  podSelector: string;
+  types: string[];
+  ingressRules: number;
+  egressRules: number;
+  createdAt: string;
+}
+export interface NamespaceNetwork {
+  ingresses: IngressInfo[];
+  policies: NetworkPolicyInfo[];
+  unreadable?: string[];
+}
+export interface VolumeClaimInfo {
+  name: string;
+  status: Status;
+  phase: string;
+  storageClass?: string;
+  capacity?: string;
+  requested?: string;
+  accessModes: string[];
+  volume?: string;
+  reclaimPolicy?: string;
+  source?: string;
+  usedBy: string[];
+  createdAt: string;
+}
+export interface NamespaceStorage {
+  claims: VolumeClaimInfo[];
+  unreadable?: string[];
+}
+export interface BindingInfo {
+  name: string;
+  scope: "namespace" | "cluster";
+  role: string;
+  subjects: string[];
+  createdAt: string;
+}
+export interface NamespaceAccess {
+  bindings: BindingInfo[];
+  serviceAccounts: string[];
+  unreadable?: string[];
+}
+export interface UsageRow {
+  pod: string;
+  container: string;
+  cpuMilli: number;
+  memBytes: number;
+  cpuRequestMilli: number;
+  cpuLimitMilli: number;
+  memRequestBytes: number;
+  memLimitBytes: number;
+  notes: string[];
+}
+export interface NamespaceUsage {
+  available: boolean;
+  reason?: string;
+  rows: UsageRow[];
+  totalCpuMilli: number;
+  totalMemBytes: number;
+}

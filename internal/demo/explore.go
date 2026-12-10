@@ -49,6 +49,7 @@ var demoKinds = []demoKind{
 	dk("", "v1", "Event", "events", "event", true, "ev"),
 	dk("", "v1", "Node", "nodes", "node", false, "no"),
 	dk("", "v1", "Namespace", "namespaces", "namespace", false, "ns"),
+	dk("", "v1", "PersistentVolume", "persistentvolumes", "persistentvolume", false, "pv"),
 	dk("", "v1", "PersistentVolumeClaim", "persistentvolumeclaims", "persistentvolumeclaim", true, "pvc"),
 	dk("", "v1", "ResourceQuota", "resourcequotas", "resourcequota", true, "quota"),
 	dk("", "v1", "LimitRange", "limitranges", "limitrange", true, "limits"),

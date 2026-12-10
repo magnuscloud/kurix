@@ -65,5 +65,5 @@ func LogStream(ctx context.Context, o inspect.LogStreamOptions, emit func(string
 // Wire gives an inspector over the demo clientset cs the demo cluster's logs
 // and resource explorer.
 func Wire(in *inspect.Inspector, cs kubernetes.Interface) *inspect.Inspector {
-	return in.WithLogs(Logs).WithLogStream(LogStream).WithExplorer(explore.New(Backend(cs)))
+	return in.WithMetrics(Metrics(cs)).WithLogs(Logs).WithLogStream(LogStream).WithExplorer(explore.New(Backend(cs)))
 }

@@ -19,8 +19,9 @@ import (
 // per cluster, so that after a restart (or while the cluster is still
 // connecting over an SSM tunnel) the pages show the last saved data at once
 // and refresh behind it. What is saved is what the pages already show:
-// nodes, pods, deployments, events, health and the assessment. Kubernetes
-// Secret values are never read by those views, and pod logs, RCA and reports
+// nodes, pods, deployments, events, health, the assessment and every
+// namespace's detail (including ConfigMap and Secret names, keys and sizes).
+// Kubernetes Secret and ConfigMap values are never sent to the browser, and pod logs, RCA and reports
 // are not saved. Files are private to the user (0600).
 type Snapshots struct {
 	dir string

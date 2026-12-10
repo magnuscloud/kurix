@@ -70,6 +70,7 @@ type Assessor interface {
 type NamespaceViewer interface {
 	Namespaces(ctx context.Context) ([]inspect.NamespaceInfo, error)
 	Namespace(ctx context.Context, name string) (*inspect.NamespaceDetail, error)
+	NamespaceSection(ctx context.Context, name, section string) (any, error)
 }
 
 // Fleet summarises every cluster Kurix can reach.
@@ -119,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/events", s.snap(s.events))
 	mux.HandleFunc("GET /api/v1/namespaces", s.snap(s.namespaces))
 	mux.HandleFunc("GET /api/v1/namespaces/{name}", s.snap(s.namespace))
+	mux.HandleFunc("GET /api/v1/namespaces/{name}/{section}", s.snap(s.namespaceSection))
 	mux.HandleFunc("GET /api/v1/explore/types", s.snap(s.exploreTypes))
 	mux.HandleFunc("GET /api/v1/explore/list", s.exploreList)
 	mux.HandleFunc("GET /api/v1/explore/describe", s.exploreDescribe)
@@ -620,4 +622,21 @@ func (s *Server) namespace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, s.log, func() (any, error) { return d, err })
+}
+
+// namespaceSection serves one lazily loaded tab of the namespace detail:
+// config, network, storage, access or usage.
+func (s *Server) namespaceSection(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := s.ctx(r)
+	defer cancel()
+	v, ok := s.namespaceViewer(w, ctx)
+	if !ok {
+		return
+	}
+	res, err := v.NamespaceSection(ctx, r.PathValue("name"), r.PathValue("section"))
+	if errors.Is(err, inspect.ErrUnknownSection) {
+		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	respond(w, s.log, func() (any, error) { return res, err })
 }

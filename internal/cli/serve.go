@@ -119,6 +119,7 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 				opts = append(opts, api.WithExplainer(e))
 			}
 			server := api.NewServer(engine, web.FS(), log, opts...).WithLive(hub)
+			go server.SnapshotNamespaces(ctx)
 			srv := &http.Server{
 				Addr:              addr,
 				Handler:           server.Handler(),

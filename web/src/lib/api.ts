@@ -14,7 +14,12 @@ import type {
   ResourceType,
   EventInfo,
   Info,
+  NamespaceAccess,
+  NamespaceConfig,
   NamespaceDetail,
+  NamespaceNetwork,
+  NamespaceStorage,
+  NamespaceUsage,
   NamespaceInfo,
   Inventory,
   LoginJob,
@@ -134,7 +139,7 @@ function noteResponse(r: Response): Response {
   } else if (
     cachedAt &&
     r.ok &&
-    /\/(health|nodes|pods|deployments|events|assess)/.test(r.url)
+    /\/(health|nodes|pods|deployments|events|assess|namespaces)/.test(r.url)
   ) {
     setCachedAt(undefined);
   }
@@ -217,6 +222,17 @@ export const api = {
     get<NamespaceInfo[]>("/namespaces", {}, signal),
   namespace: (name: string, signal?: AbortSignal) =>
     get<NamespaceDetail>(`/namespaces/${encodeURIComponent(name)}`, {}, signal),
+  /** Lazily loaded tabs of a namespace's detail (one request each). */
+  nsConfig: (name: string, signal?: AbortSignal) =>
+    get<NamespaceConfig>(`/namespaces/${encodeURIComponent(name)}/config`, {}, signal),
+  nsNetwork: (name: string, signal?: AbortSignal) =>
+    get<NamespaceNetwork>(`/namespaces/${encodeURIComponent(name)}/network`, {}, signal),
+  nsStorage: (name: string, signal?: AbortSignal) =>
+    get<NamespaceStorage>(`/namespaces/${encodeURIComponent(name)}/storage`, {}, signal),
+  nsAccess: (name: string, signal?: AbortSignal) =>
+    get<NamespaceAccess>(`/namespaces/${encodeURIComponent(name)}/access`, {}, signal),
+  nsUsage: (name: string, signal?: AbortSignal) =>
+    get<NamespaceUsage>(`/namespaces/${encodeURIComponent(name)}/usage`, {}, signal),
   deployments: (namespace?: string, signal?: AbortSignal) =>
     get<DeploymentInfo[]>("/deployments", { namespace }, signal),
   events: (

@@ -6,9 +6,10 @@ import { api, findingTarget, rcaPath } from "../lib/api";
 import { age } from "../lib/format";
 import type { AssessFinding, NamespaceDetail as Detail } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { ConfigTab, NetworkTab, StorageTab, AccessTab, UsageTab } from "./NamespaceTabs";
 import { FindingDetail, resourceText, SeverityBadge } from "./Assessment";
 
-type Tab = "workloads" | "pods" | "services" | "events" | "quotas" | "findings";
+type Tab = "workloads" | "pods" | "services" | "events" | "quotas" | "config" | "network" | "storage" | "access" | "usage" | "findings";
 
 const isSystem = (n: string) => n.startsWith("kube-") || n.endsWith("-system");
 
@@ -91,6 +92,11 @@ export function NamespaceDetail() {
                 ["services", `Services (${d.services})`],
                 ["events", `Events (${d.events.length})`],
                 ["quotas", `Quotas and limits (${d.quotas.length + d.limitRanges.length})`],
+                ["usage", "Usage"],
+                ["config", "Config and secrets"],
+                ["network", "Ingress and policies"],
+                ["storage", "Storage"],
+                ["access", "Access (RBAC)"],
                 ["findings", `Findings (${d.findingList.length + found.length})`],
               ] as [Tab, string][]
             ).map(([k, label]) => (
@@ -105,6 +111,11 @@ export function NamespaceDetail() {
           {tab === "services" && <Services d={d} />}
           {tab === "events" && <Events d={d} />}
           {tab === "quotas" && <Quotas d={d} />}
+          {tab === "usage" && <UsageTab ns={name} />}
+          {tab === "config" && <ConfigTab ns={name} />}
+          {tab === "network" && <NetworkTab ns={name} />}
+          {tab === "storage" && <StorageTab ns={name} />}
+          {tab === "access" && <AccessTab ns={name} />}
           {tab === "findings" && <Findings d={d} found={found} failing={failing.length} assessError={assess.error} assessLoading={assess.loading && !assess.data} />}
         </>
       )}

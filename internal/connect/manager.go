@@ -474,6 +474,15 @@ func (m *Manager) Namespace(ctx context.Context, name string) (*inspect.Namespac
 	return in.Namespace(ctx, name)
 }
 
+// NamespaceSection returns one tab of a namespace's detail (read-only).
+func (m *Manager) NamespaceSection(ctx context.Context, name, section string) (any, error) {
+	in, err := m.Current()
+	if err != nil {
+		return nil, err
+	}
+	return in.NamespaceSection(ctx, name, section)
+}
+
 // Diagnose finds the probable root cause of a failing workload on the
 // current cluster (read-only).
 func (m *Manager) Diagnose(ctx context.Context, t rca.Target) (*rca.Report, error) {
