@@ -121,6 +121,30 @@ func Diagnose(ctx context.Context, src Source, t Target, o Options) (*Report, er
 			rep.Evidence.Pods = append(rep.Evidence.Pods, pe)
 		}
 	}
+	// A pod can look healthy while the app inside retries a dependency
+	// forever (no probe, no exit). Read one pod's current log to catch it.
+	if len(rep.Symptoms) == 0 && len(w.pods) > 0 && len(rep.Evidence.Pods) > 0 {
+		pe := &rep.Evidence.Pods[0]
+		p := &w.pods[order[0]]
+		for _, ci := range pe.Pod.Containers {
+			text, err := src.Logs(ctx, inspect.LogRequest{Namespace: p.Namespace, Pod: p.Name, Container: ci.Name, TailLines: logTailLines, LimitBytes: logLimitBytes})
+			if err != nil {
+				continue
+			}
+			cl := reduceLog(ci.Name, false, text)
+			n := 0
+			for _, e := range cl.ErrorLines {
+				if dependencyError.MatchString(e.Text) {
+					n += 1 + e.Repeat
+				}
+			}
+			if n >= 3 {
+				pe.Logs = append(pe.Logs, cl)
+				rep.Status = worse(rep.Status, inspect.StatusWarning)
+				rep.Symptoms = append(rep.Symptoms, fmt.Sprintf("pod %s is running, but its log shows %d connection errors: the app is failing to reach a dependency (no probe catches it)", p.Name, n))
+			}
+		}
+	}
 	c.related(ctx)
 	c.events(ctx)
 	c.hosts(ctx)
@@ -239,7 +263,9 @@ func (c *collector) events(ctx context.Context) {
 			nodes["Node/"+p.Spec.NodeName] = true
 		}
 	}
-	keep := func(e inspect.EventInfo) bool { return c.w.objects[e.Object] || nodes[e.Object] }
+	keep := func(e inspect.EventInfo) bool {
+		return c.w.objects[e.Object] || nodes[e.Object] && c.nodeEventRelevant(e)
+	}
 	var out []inspect.EventInfo
 	for _, e := range evs {
 		if keep(e) {
@@ -249,7 +275,7 @@ func (c *collector) events(ctx context.Context) {
 	if len(nodes) > 0 {
 		if all, err := c.src.Events(ctx, inspect.EventFilter{WarningOnly: true}); err == nil {
 			for _, e := range all {
-				if nodes[e.Object] && e.Namespace != c.w.namespace {
+				if nodes[e.Object] && e.Namespace != c.w.namespace && c.nodeEventRelevant(e) {
 					out = append(out, e)
 				}
 			}
@@ -345,4 +371,24 @@ func (c *collector) hosts(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// nodeLevel are node events about the node as a whole; other node events
+// (a process OOM-killed in another pod) belong to some other workload.
+var nodeLevel = map[string]bool{
+	"NodeNotReady": true, "NodeHasMemoryPressure": true, "NodeHasDiskPressure": true, "NodeHasInsufficientPID": true,
+	"EvictionThresholdMet": true, "Rebooted": true, "KubeletNotReady": true, "NodeNotSchedulable": true,
+	"FreeDiskSpaceFailed": true, "ImageGCFailed": true, "ContainerGCFailed": true, "NodeNetworkUnavailable": true,
+}
+
+func (c *collector) nodeEventRelevant(e inspect.EventInfo) bool {
+	if nodeLevel[e.Reason] {
+		return true
+	}
+	for _, p := range c.w.pods {
+		if strings.Contains(e.Message, p.Name) {
+			return true
+		}
+	}
+	return false
 }

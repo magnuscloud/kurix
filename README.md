@@ -230,6 +230,8 @@ The default port is 9100, so Kurix and Wayfinder (9000) can run side by side. Th
 
 ### Build with make
 
+> A plain `go build` embeds whatever is already in `web/dist`. Use `make build` (or the launcher) so the UI is rebuilt too; otherwise new pages such as **Root cause** are missing.
+
 ```bash
 make build          # builds the UI and a single binary at bin/kurix with the UI embedded
 make build-go       # Go binary only (API works; UI shows a notice if not built)

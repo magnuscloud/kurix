@@ -50,6 +50,9 @@ func DiagnoseFindings(ctx context.Context, src Source, h *inspect.ClusterHealth,
 	seen := map[string]bool{}
 	for _, f := range findings {
 		t, ok := TargetOf(f)
+		if ok {
+			t = Owner(ctx, src.Clientset(), t)
+		}
 		if !ok || seen[t.String()] {
 			continue
 		}

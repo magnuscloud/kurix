@@ -249,16 +249,12 @@ func resolveKind(ctx context.Context, cs kubernetes.Interface, kind, ns, name st
 			return nil, err
 		}
 		// Diagnose the pod, but with its controller's rollout history.
-		if rs := ownerName(p.OwnerReferences, "ReplicaSet"); rs != "" {
-			if r, err := cs.AppsV1().ReplicaSets(ns).Get(ctx, rs, get); err == nil {
-				if dep := ownerName(r.OwnerReferences, "Deployment"); dep != "" {
-					if parent, err := resolveKind(ctx, cs, "Deployment", ns, dep); err == nil {
-						parent.kind, parent.name = "Pod", name
-						parent.pods = []corev1.Pod{*p}
-						parent.objects["Pod/"+name] = true
-						return parent, nil
-					}
-				}
+		if ck, cn := controllerOf(ctx, cs, p); ck != "" {
+			if parent, err := resolveKind(ctx, cs, ck, ns, cn); err == nil {
+				parent.kind, parent.name = "Pod", name
+				parent.pods = []corev1.Pod{*p}
+				parent.objects["Pod/"+name] = true
+				return parent, nil
 			}
 		}
 		w.template = corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: p.Labels}, Spec: p.Spec}
@@ -806,4 +802,39 @@ func isIPv4(s string) bool {
 		}
 	}
 	return true
+}
+
+// controllerOf is the workload that owns a pod: the Deployment behind its
+// ReplicaSet, or its StatefulSet, DaemonSet or Job. "" for a bare pod.
+func controllerOf(ctx context.Context, cs kubernetes.Interface, p *corev1.Pod) (kind, name string) {
+	if rs := ownerName(p.OwnerReferences, "ReplicaSet"); rs != "" {
+		if r, err := cs.AppsV1().ReplicaSets(p.Namespace).Get(ctx, rs, metav1.GetOptions{}); err == nil {
+			if dep := ownerName(r.OwnerReferences, "Deployment"); dep != "" {
+				return "Deployment", dep
+			}
+		}
+		return "", ""
+	}
+	for _, k := range []string{"StatefulSet", "DaemonSet", "Job"} {
+		if n := ownerName(p.OwnerReferences, k); n != "" {
+			return k, n
+		}
+	}
+	return "", ""
+}
+
+// Owner maps a Pod target to the workload that owns it, so a report
+// diagnoses the Deployment (with its rollout history) rather than one pod.
+func Owner(ctx context.Context, cs kubernetes.Interface, t Target) Target {
+	if t.Kind != "Pod" {
+		return t
+	}
+	p, err := cs.CoreV1().Pods(t.Namespace).Get(ctx, t.Name, metav1.GetOptions{})
+	if err != nil {
+		return t
+	}
+	if k, n := controllerOf(ctx, cs, p); k != "" {
+		return Target{Kind: k, Namespace: t.Namespace, Name: n}
+	}
+	return t
 }

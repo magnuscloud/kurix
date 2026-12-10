@@ -203,3 +203,59 @@ func TestUnknownCrash(t *testing.T) {
 		t.Fatalf("verdict %s causes %+v", r.Verdict, r.Causes)
 	}
 }
+
+// An app that retries forever with no probe looks healthy; its log does not.
+func TestRunningPodRetryingDependency(t *testing.T) {
+	w := newWorld()
+	w.pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "web", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
+	w.dep.Status.AvailableReplicas, w.dep.Status.ReadyReplicas = 1, 1
+	line := `psql: error: could not translate host name "db-v2.ns.svc.cluster.local" to address: Name does not resolve`
+	in := func() *Report {
+		rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "web-abc", Annotations: map[string]string{revisionAnnotation: "1"},
+			OwnerReferences: []metav1.OwnerReference{{Kind: "Deployment", Name: "web"}}}, Spec: appsv1.ReplicaSetSpec{Template: w.dep.Spec.Template}}
+		cs := fake.NewSimpleClientset(w.dep, rs, w.pod)
+		ins := inspect.New(cs, "t", "t").WithLogs(func(_ context.Context, r inspect.LogRequest) (string, error) {
+			if r.Previous {
+				return "", nil
+			}
+			return line + "\n" + line + "\n" + line + "\n", nil
+		})
+		rep, err := Diagnose(context.Background(), ins, Target{Namespace: "ns", Name: "web"}, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}()
+	if in.Status != inspect.StatusWarning || len(in.Causes) == 0 || in.Causes[0].ID != "dependency.service-missing" {
+		t.Fatalf("status %s causes %+v symptoms %v", in.Status, in.Causes, in.Symptoms)
+	}
+}
+
+func TestOwnerAndSpecPath(t *testing.T) {
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "api"},
+		Spec: appsv1.StatefulSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "api", Image: "busybox"}}}}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "api-0", OwnerReferences: []metav1.OwnerReference{{Kind: "StatefulSet", Name: "api"}}},
+		Spec: sts.Spec.Template.Spec, Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: "api",
+			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "RunContainerError", Message: `exec: "/bin/serve": stat /bin/serve: no such file or directory`}}}}}}
+	oom := &corev1.Event{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "oom"}, InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "n1"},
+		Type: "Warning", Reason: "OOMKilling", Message: "Memory cgroup out of memory: Killed process 1 (stress)", LastTimestamp: metav1.Now()}
+	pod.Spec.NodeName = "n1"
+	cs := fake.NewSimpleClientset(sts, pod, oom)
+	if got := Owner(context.Background(), cs, Target{Kind: "Pod", Namespace: "ns", Name: "api-0"}); got != (Target{Kind: "StatefulSet", Namespace: "ns", Name: "api"}) {
+		t.Fatalf("owner %+v", got)
+	}
+	in := inspect.New(cs, "t", "t").WithLogs(func(context.Context, inspect.LogRequest) (string, error) { return "", nil })
+	r, err := Diagnose(context.Background(), in, Target{Kind: "Pod", Namespace: "ns", Name: "api-0"}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTop(t, r, "exit.command-not-found", Medium)
+	if cmd := r.Causes[0].Fixes[0].Command; !contains([]string{"kubectl get statefulset/api -n ns -o jsonpath='{.spec.template.spec.containers[*].command}'"}, cmd) {
+		t.Errorf("fix %q", cmd)
+	}
+	for _, e := range r.Evidence.Events {
+		if e.Reason == "OOMKilling" {
+			t.Error("another workload's node OOM event was attached")
+		}
+	}
+}

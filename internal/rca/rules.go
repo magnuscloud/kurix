@@ -1048,7 +1048,7 @@ func ruleExitCode(f *facts) []Cause {
 		if c.Confidence == High {
 			c.Explanation += " " + f.revRef() + " changed the container's command or image."
 		}
-		c.Fixes = withFix([]Fix{{Title: "Check the image's entrypoint and the pod's command/args", Command: fmt.Sprintf("kubectl get %s -n %s -o jsonpath='{.spec.template.spec.containers[*].command}'", f.controller(), f.ns())}}, f.rollbackIfCurrentFailing())
+		c.Fixes = withFix([]Fix{{Title: "Check the image's entrypoint and the pod's command/args", Command: fmt.Sprintf("kubectl get %s -n %s -o jsonpath='{%s.containers[*].command}'", f.controller(), f.ns(), f.specPath())}}, f.rollbackIfCurrentFailing())
 		return []Cause{c}
 	}
 	return nil
@@ -1149,7 +1149,7 @@ func ruleProbes(f *facts) []Cause {
 		}
 	}
 	c.Fixes = withFix([]Fix{
-		{Title: "Check the probe's path and port answer inside the container", Command: fmt.Sprintf("kubectl get %s -n %s -o jsonpath='{.spec.template.spec.containers[*].%sProbe}'", f.controller(), f.ns(), which)},
+		{Title: "Check the probe's path and port answer inside the container", Command: fmt.Sprintf("kubectl get %s -n %s -o jsonpath='{%s.containers[*].%sProbe}'", f.controller(), f.ns(), f.specPath(), which)},
 		{Title: "If the app is slow to start, add a startupProbe or raise initialDelaySeconds"},
 	}, nil)
 	if c.ID == "probe.changed" {
@@ -1218,4 +1218,15 @@ func (f *facts) haveHigh() bool {
 		}
 	}
 	return false
+}
+
+// specPath is the JSONPath to the pod spec of the controller.
+func (f *facts) specPath() string {
+	switch f.w.ctrlKind {
+	case "Pod":
+		return ".spec"
+	case "CronJob":
+		return ".spec.jobTemplate.spec.template.spec"
+	}
+	return ".spec.template.spec"
 }
