@@ -1519,6 +1519,7 @@ function SavedRow({
           <td colSpan={6}>
             <ClusterConfig
               c={c}
+              initialAccess={wanted}
               onDone={() => {
                 setEditing(false);
                 onChanged();
