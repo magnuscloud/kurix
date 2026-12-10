@@ -137,6 +137,17 @@ func (s *Service) Handler() http.Handler {
 		defer cancel()
 		reply(w, map[string]bool{"ok": true}, s.AddCluster(ctx, in.ID, in.AccountID, in.Region, in.Name))
 	})
+	mux.HandleFunc("POST "+Prefix+"aws/clusters/save", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID      string `json:"id"`
+			Access  string `json:"access"`
+			Bastion string `json:"bastion"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		reply(w, map[string]bool{"ok": true}, s.SaveCluster(in.ID, in.Access, in.Bastion))
+	})
 	mux.HandleFunc("POST "+Prefix+"aws/clusters/remove", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			ID string `json:"id"`

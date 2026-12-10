@@ -166,6 +166,8 @@ type Cluster struct {
 	// Hidden: the person removed the cluster from their list; scans do not
 	// add it back.
 	Hidden bool `json:"hidden,omitempty"`
+	// BastionPinned: the person chose the bastion; rescans keep it.
+	BastionPinned bool `json:"bastionPinned,omitempty"`
 }
 
 // Problem is something discovery could not read. It is reported, not fatal.

@@ -158,7 +158,7 @@ func Configure(p Paths, s *State, sel []Selection, tools Tools) ([]Configured, e
 		}
 		switch access {
 		case AccessDirect:
-			c.Bastion = ""
+			c.Bastion, c.BastionPinned = "", false
 		case AccessSSM:
 			b := x.Bastion
 			if b == "" && len(c.Bastions) > 0 {
@@ -171,6 +171,7 @@ func Configure(p Paths, s *State, sel []Selection, tools Tools) ([]Configured, e
 				return nil, fmt.Errorf("%s: %q is not an EC2 or SSM managed instance ID", c.Name, b)
 			}
 			c.Bastion = b
+			c.BastionPinned = x.Bastion != ""
 			if c.LocalPort == 0 {
 				c.LocalPort = nextPort()
 			}
@@ -298,7 +299,8 @@ func MergeClusters(fresh, saved []Cluster) []Cluster {
 		}
 		if o, ok := old[c.ID]; ok && o.Configured {
 			c.Access, c.Bastion, c.LocalPort, c.Context, c.Configured = o.Access, o.Bastion, o.LocalPort, o.Context, true
-			if c.Access == AccessSSM && len(c.Bastions) > 0 && c.Bastions[0].Score >= 10000 {
+			c.BastionPinned = o.BastionPinned
+			if c.Access == AccessSSM && !c.BastionPinned && len(c.Bastions) > 0 && c.Bastions[0].Score >= 10000 {
 				c.Bastion = c.Bastions[0].ID // the one a Wayfinder client file names wins
 			}
 		}

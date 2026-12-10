@@ -19,3 +19,17 @@ func TestUnconfigureUnknown(t *testing.T) {
 		t.Fatal("expected an error for an unknown cluster")
 	}
 }
+
+func TestChosenBastionBeatsWayfinderHint(t *testing.T) {
+	pin := []Bastion{{ID: "i-wf", Score: 10000}}
+	saved := []Cluster{{ID: "1/r/a", Configured: true, Access: AccessSSM, Bastion: "i-mine", BastionPinned: true}}
+	got := MergeClusters([]Cluster{{ID: "1/r/a", Bastions: pin}}, saved)
+	if got[0].Bastion != "i-mine" {
+		t.Fatalf("a chosen bastion must survive a rescan: %s", got[0].Bastion)
+	}
+	saved[0].BastionPinned = false
+	got = MergeClusters([]Cluster{{ID: "1/r/a", Bastions: pin}}, saved)
+	if got[0].Bastion != "i-wf" {
+		t.Fatalf("Wayfinder's bastion should win when none was chosen: %s", got[0].Bastion)
+	}
+}

@@ -493,3 +493,14 @@ func (m *Manager) startInformers(cn *conn) {
 	cn.stop = cancel
 	f.Start(wctx.Done())
 }
+
+// Reset closes the connection kept for a context, so the next use opens it
+// again with the cluster's current settings (a changed bastion, for one).
+func (m *Manager) Reset(name string) {
+	m.mu.RLock()
+	c := m.conns[name]
+	m.mu.RUnlock()
+	if c != nil {
+		m.drop(c)
+	}
+}

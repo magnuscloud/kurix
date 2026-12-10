@@ -617,16 +617,20 @@ func (s *Service) autoConfigure() (int, error) {
 
 // SavedCluster is a cluster on the person's list, with its last check.
 type SavedCluster struct {
-	ID          string                `json:"id"`
-	Name        string                `json:"name"`
-	AccountID   string                `json:"accountId"`
-	AccountName string                `json:"accountName"`
-	Region      string                `json:"region"`
-	Context     string                `json:"context"`
-	Access      string                `json:"access"`
-	Bastion     string                `json:"bastion,omitempty"`
-	Version     string                `json:"version,omitempty"`
-	Check       *connect.ClusterCheck `json:"check,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	AccountID   string `json:"accountId"`
+	AccountName string `json:"accountName"`
+	Region      string `json:"region"`
+	Context     string `json:"context"`
+	Access      string `json:"access"`
+	Bastion     string `json:"bastion,omitempty"`
+	Version     string `json:"version,omitempty"`
+	// Bastions are the candidates found for the cluster; BastionPinned says
+	// the person chose the bastion.
+	Bastions      []onboard.Bastion     `json:"bastions,omitempty"`
+	BastionPinned bool                  `json:"bastionPinned,omitempty"`
+	Check         *connect.ClusterCheck `json:"check,omitempty"`
 }
 
 // ClusterList is the saved list and the discovered clusters not on it.
@@ -646,7 +650,7 @@ func (s *Service) Clusters() (*ClusterList, error) {
 	out := &ClusterList{Saved: []SavedCluster{}, Available: []SavedCluster{}}
 	for _, c := range st.Clusters {
 		sc := SavedCluster{ID: c.ID, Name: c.Name, AccountID: c.AccountID, AccountName: c.AccountName, Region: c.Region,
-			Context: c.Context, Access: c.Access, Bastion: c.Bastion, Version: c.Version}
+			Context: c.Context, Access: c.Access, Bastion: c.Bastion, Version: c.Version, Bastions: c.Bastions, BastionPinned: c.BastionPinned}
 		if c.Configured {
 			if ck, ok := checks[c.Context]; ok {
 				ck := ck
@@ -780,4 +784,22 @@ func (s *Service) WarmOnStart() {
 	if chk, _ := s.checkSSO(s.BaseCtx, st.SSO); chk.Usable() {
 		_ = s.CheckClusters(nil)
 	}
+}
+
+// SaveCluster applies a cluster's access settings (direct, or SSM through
+// the chosen bastion instance), then reconnects it with them.
+func (s *Service) SaveCluster(id, access, bastion string) error {
+	bastion = strings.TrimSpace(bastion)
+	if access == onboard.AccessSSM && bastion == "" {
+		return errors.New("choose a bastion host, or enter an instance ID")
+	}
+	ctxs := s.contextOf(id)
+	if _, err := s.Configure([]onboard.Selection{{ID: id, Access: access, Bastion: bastion}}); err != nil {
+		return err
+	}
+	for _, c := range ctxs {
+		s.Conn.Reset(c)
+	}
+	_ = s.CheckClusters([]string{id})
+	return nil
 }

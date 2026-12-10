@@ -176,6 +176,8 @@ export const setup = {
   checkClusters: (ids: string[] = []) => post<{ ok: boolean }>("/setup/aws/clusters/check", { ids }),
   addCluster: (c: { id?: string; accountId?: string; region?: string; name?: string }) =>
     post<{ ok: boolean }>("/setup/aws/clusters/add", c),
+  saveCluster: (c: { id: string; access: string; bastion?: string }) =>
+    post<{ ok: boolean }>("/setup/aws/clusters/save", c),
   removeCluster: (id: string) => post<{ ok: boolean }>("/setup/aws/clusters/remove", { id }),
   contexts: (signal?: AbortSignal) => get<{ contexts: ContextInfo[]; active: string }>("/setup/contexts", {}, signal),
   connect: (context: string) => post<{ context: string }>("/setup/connect", { context }),

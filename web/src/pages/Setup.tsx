@@ -1387,6 +1387,7 @@ function MyClusters({
                 onRemove={() =>
                   run("remove:" + c.id, () => setup.removeCluster(c.id))
                 }
+                onChanged={list.reload}
               />
             ))}
           </tbody>
@@ -1433,6 +1434,7 @@ function SavedRow({
   onConnect,
   onCheck,
   onRemove,
+  onChanged,
 }: {
   c: SavedCluster;
   signedIn: boolean;
@@ -1440,61 +1442,88 @@ function SavedRow({
   onConnect: () => void;
   onCheck: () => void;
   onRemove: () => void;
+  onChanged: () => void;
 }) {
   const st = statusOf(c, signedIn);
+  const [editing, setEditing] = useState(false);
   return (
-    <tr>
-      <td>
-        <strong>{c.name}</strong>
-        {c.version && <div className="muted small">Kubernetes {c.version}</div>}
-      </td>
-      <td>{c.accountName || c.accountId}</td>
-      <td>{c.region}</td>
-      <td>
-        {accessLabel(c.access)}
-        {c.access === "ssm" && c.bastion && (
-          <div className="muted small">via {c.bastion}</div>
-        )}
-      </td>
-      <td>
-        <span className={`badge ${st.cls}`}>{st.label}</span>
-        {st.detail && <div className="muted small">{st.detail}</div>}
-      </td>
-      <td className="row-actions">
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={!!busy || !signedIn}
-          onClick={onConnect}
-        >
-          {busy === "connect:" + c.context ? "Connecting…" : "Connect"}
-        </button>{" "}
-        <button
-          type="button"
-          className="btn"
-          disabled={!!busy || !signedIn || c.check?.state === "checking"}
-          onClick={onCheck}
-        >
-          Reconnect
-        </button>{" "}
-        <button
-          type="button"
-          className="btn"
-          disabled={!!busy}
-          title="Takes it off this list. Nothing changes in AWS."
-          onClick={() => {
-            if (
-              window.confirm(
-                `Remove ${c.name} from your list? Nothing changes in AWS.`,
+    <>
+      <tr>
+        <td>
+          <strong>{c.name}</strong>
+          {c.version && (
+            <div className="muted small">Kubernetes {c.version}</div>
+          )}
+        </td>
+        <td>{c.accountName || c.accountId}</td>
+        <td>{c.region}</td>
+        <td>
+          {accessLabel(c.access)}
+          {c.access === "ssm" && c.bastion && (
+            <div className="muted small">via {c.bastion}</div>
+          )}
+        </td>
+        <td>
+          <span className={`badge ${st.cls}`}>{st.label}</span>
+          {st.detail && <div className="muted small">{st.detail}</div>}
+        </td>
+        <td className="row-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!!busy || !signedIn}
+            onClick={onConnect}
+          >
+            {busy === "connect:" + c.context ? "Connecting…" : "Connect"}
+          </button>{" "}
+          <button
+            type="button"
+            className="btn"
+            disabled={!!busy || !signedIn || c.check?.state === "checking"}
+            onClick={onCheck}
+          >
+            Reconnect
+          </button>{" "}
+          <button
+            type="button"
+            className="btn"
+            disabled={!!busy}
+            onClick={() => setEditing((e) => !e)}
+          >
+            Configure
+          </button>{" "}
+          <button
+            type="button"
+            className="btn"
+            disabled={!!busy}
+            title="Takes it off this list. Nothing changes in AWS."
+            onClick={() => {
+              if (
+                window.confirm(
+                  `Remove ${c.name} from your list? Nothing changes in AWS.`,
+                )
               )
-            )
-              onRemove();
-          }}
-        >
-          Remove
-        </button>
-      </td>
-    </tr>
+                onRemove();
+            }}
+          >
+            Remove
+          </button>
+        </td>
+      </tr>
+      {editing && (
+        <tr className="edit-row">
+          <td colSpan={6}>
+            <ClusterConfig
+              c={c}
+              onDone={() => {
+                setEditing(false);
+                onChanged();
+              }}
+            />
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
@@ -1580,5 +1609,118 @@ function AddCluster({
         <p className="muted small">Sign in first to add a cluster.</p>
       )}
     </details>
+  );
+}
+
+const OTHER = "__other__";
+
+/**
+ * Edits one cluster's access: direct, or an SSM tunnel through a bastion host
+ * picked from the candidates found for the cluster or typed as an instance
+ * ID. Nothing is applied until Save.
+ */
+function ClusterConfig({ c, onDone }: { c: SavedCluster; onDone: () => void }) {
+  const candidates = c.bastions ?? [];
+  const known = candidates.some((b) => b.id === c.bastion);
+  const [access, setAccess] = useState<Access>(c.access);
+  const [pick, setPick] = useState(
+    c.bastion ? (known ? c.bastion : OTHER) : (candidates[0]?.id ?? OTHER),
+  );
+  const [manual, setManual] = useState(known ? "" : (c.bastion ?? ""));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+  const bastion = (pick === OTHER ? manual : pick).trim();
+  const idOk = /^(i|mi)-[0-9a-f]{8,17}$/.test(bastion);
+  const changed =
+    access !== c.access || (access === "ssm" && bastion !== (c.bastion ?? ""));
+  const valid = access === "direct" || idOk;
+  const save = async () => {
+    setError(undefined);
+    setSaving(true);
+    try {
+      await setup.saveCluster({
+        id: c.id,
+        access,
+        bastion: access === "ssm" ? bastion : undefined,
+      });
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="cluster-config">
+      <div className="form-row">
+        <label>
+          Access{" "}
+          <select
+            value={access}
+            onChange={(e) => setAccess(e.target.value as Access)}
+          >
+            <option value="direct">
+              Direct (the API endpoint is reachable)
+            </option>
+            <option value="ssm">SSM tunnel through a bastion host</option>
+          </select>
+        </label>
+      </div>
+      {access === "ssm" && (
+        <div className="form-row">
+          <label>
+            Bastion host{" "}
+            <select value={pick} onChange={(e) => setPick(e.target.value)}>
+              {candidates.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {bastionLabel(b)}
+                </option>
+              ))}
+              <option value={OTHER}>Other instance ID…</option>
+            </select>
+          </label>
+          {pick === OTHER && (
+            <input
+              placeholder="i-0123456789abcdef0"
+              value={manual}
+              onChange={(e) => setManual(e.target.value)}
+              spellCheck={false}
+            />
+          )}
+        </div>
+      )}
+      {access === "ssm" && pick !== OTHER && (
+        <p className="muted small">
+          {candidates.find((b) => b.id === pick)?.reason}
+        </p>
+      )}
+      {access === "ssm" && pick === OTHER && manual && !idOk && (
+        <p className="muted small">
+          That is not an EC2 or managed instance ID (i-… or mi-…).
+        </p>
+      )}
+      <ErrorLine error={error} />
+      <div className="form-row">
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={saving || !changed || !valid}
+          onClick={save}
+        >
+          {saving ? "Saving…" : "Save"}
+        </button>{" "}
+        <button
+          type="button"
+          className="btn"
+          disabled={saving}
+          onClick={onDone}
+        >
+          Cancel
+        </button>
+        <span className="muted small">
+          Saving reconnects the cluster with these settings. Nothing changes in
+          AWS.
+        </span>
+      </div>
+    </div>
   );
 }
