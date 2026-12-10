@@ -1,6 +1,7 @@
 package inspect
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"time"
@@ -8,6 +9,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/magnuscloud/kurix/internal/explore"
 )
 
 // LogRequest selects the container log to read.
@@ -78,3 +81,87 @@ func DeploymentInfoOf(d *appsv1.Deployment) DeploymentInfo { return deploymentIn
 
 // EventInfoOf converts an event into Kurix's view of it.
 func EventInfoOf(e *corev1.Event) EventInfo { return eventInfo(e) }
+
+// Current returns the inspector itself. It lets an Inspector stand in for a
+// connection manager wherever a "current cluster" is asked for.
+func (in *Inspector) Current() (*Inspector, error) { return in, nil }
+
+// WithExplorer gives the inspector a resource explorer (see package explore).
+func (in *Inspector) WithExplorer(e *explore.Explorer) *Inspector {
+	in.explore = e
+	return in
+}
+
+// Explorer is the read-only resource explorer, or nil when there is none.
+func (in *Inspector) Explorer() *explore.Explorer { return in.explore }
+
+// LogStreamOptions selects what StreamLogs reads.
+type LogStreamOptions struct {
+	Namespace, Pod, Container string
+	// Follow keeps the stream open and delivers new lines as they are written.
+	Follow bool
+	// Previous reads the container's last terminated run (never follows).
+	Previous bool
+	// Timestamps asks the kubelet to prefix every line with its time.
+	Timestamps bool
+	// TailLines starts at the last N lines; 0 reads from the start, up to
+	// MaxLogBytes.
+	TailLines int64
+	// SinceSeconds only returns lines newer than that; 0 means all.
+	SinceSeconds int64
+}
+
+// MaxLogBytes bounds a log read that has no tail.
+const MaxLogBytes = 10 << 20
+
+// maxLogLine is the longest log line delivered whole.
+const maxLogLine = 1 << 20
+
+// LogStreamFunc streams a container log, calling emit once per line. The demo
+// cluster supplies its own.
+type LogStreamFunc func(ctx context.Context, o LogStreamOptions, emit func(line string) error) error
+
+// WithLogStream makes the inspector stream logs through f instead of the API
+// server.
+func (in *Inspector) WithLogStream(f LogStreamFunc) *Inspector {
+	in.stream = f
+	return in
+}
+
+// StreamLogs reads a container log line by line (GET pods/log; read-only). It
+// returns when the log ends, ctx is cancelled, or emit fails. With Follow it
+// stays open until then.
+func (in *Inspector) StreamLogs(ctx context.Context, o LogStreamOptions, emit func(line string) error) error {
+	if o.Previous {
+		o.Follow = false
+	}
+	if in.stream != nil {
+		return in.stream(ctx, o, emit)
+	}
+	opts := &corev1.PodLogOptions{Container: o.Container, Follow: o.Follow, Previous: o.Previous, Timestamps: o.Timestamps}
+	if o.TailLines > 0 {
+		opts.TailLines = &o.TailLines
+	} else if !o.Follow {
+		lim := int64(MaxLogBytes)
+		opts.LimitBytes = &lim
+	}
+	if o.SinceSeconds > 0 {
+		opts.SinceSeconds = &o.SinceSeconds
+	}
+	rc, err := in.cs.CoreV1().Pods(o.Namespace).GetLogs(o.Pod, opts).Stream(ctx)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	sc := bufio.NewScanner(rc)
+	sc.Buffer(make([]byte, 64*1024), maxLogLine)
+	for sc.Scan() {
+		if err := emit(sc.Text()); err != nil {
+			return err
+		}
+	}
+	if err := sc.Err(); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
+}

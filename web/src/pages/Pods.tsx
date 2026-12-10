@@ -7,7 +7,7 @@ import {
 } from "../components/Filters";
 import { Empty, Page } from "../components/Page";
 import { StatusBadge } from "../components/StatusBadge";
-import { api, rcaPath } from "../lib/api";
+import { api, objectPath, rcaPath } from "../lib/api";
 import { age, matches } from "../lib/format";
 import { useApi } from "../lib/useApi";
 import { useChanged } from "../lib/useChanged";
@@ -108,6 +108,17 @@ export function Pods() {
                             <div>
                               <span className="muted">Pod IP</span>{" "}
                               {p.podIP || "-"}
+                            </div>
+                            <div>
+                              <Link className="btn btn-small" to={objectPath("pods", p.namespace, p.name, "logs")}>
+                                Logs
+                              </Link>{" "}
+                              <Link className="btn btn-small" to={objectPath("pods", p.namespace, p.name)}>
+                                Describe
+                              </Link>{" "}
+                              <Link className="btn btn-small" to={objectPath("pods", p.namespace, p.name, "yaml")}>
+                                YAML
+                              </Link>
                             </div>
                             {p.status !== "Healthy" && (
                               <div>

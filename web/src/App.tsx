@@ -5,6 +5,8 @@ import { Clusters } from "./pages/Clusters";
 import { Deployments } from "./pages/Deployments";
 import { Diagnose } from "./pages/Diagnose";
 import { Events } from "./pages/Events";
+import { Explorer } from "./pages/Explorer";
+import { ResourceDetail } from "./pages/ResourceDetail";
 import { NamespaceDetail } from "./pages/NamespaceDetail";
 import { Namespaces } from "./pages/Namespaces";
 import { Nodes } from "./pages/Nodes";
@@ -25,6 +27,10 @@ export function App() {
           <Route path="pods" element={<Pods />} />
           <Route path="deployments" element={<Deployments />} />
           <Route path="events" element={<Events />} />
+          <Route path="explore" element={<Explorer />} />
+          <Route path="explore/:type" element={<Explorer />} />
+          <Route path="explore/:type/:name" element={<ResourceDetail />} />
+          <Route path="explore/:type/:ns/:name" element={<ResourceDetail />} />
           <Route path="rca" element={<Diagnose />} />
           <Route path="rca/:ns/:kind/:name" element={<RCA />} />
           <Route

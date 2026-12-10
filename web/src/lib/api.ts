@@ -9,6 +9,9 @@ import type {
   Configured,
   ContextInfo,
   DeploymentInfo,
+  Description,
+  ExploreTable,
+  ResourceType,
   EventInfo,
   Info,
   NamespaceDetail,
@@ -245,6 +248,39 @@ export const api = {
   /** The multi-cluster view; scan starts a background scan of every context. */
   clusters: (scan = false, signal?: AbortSignal) =>
     get<FleetOverview>("/clusters", { scan: scan ? 1 : undefined }, signal),
+  /** Every resource type the cluster serves, custom resources included. */
+  exploreTypes: (signal?: AbortSignal) =>
+    get<ResourceType[]>("/explore/types", {}, signal),
+  /** One page of objects of a type; q searches name and columns server-side. */
+  exploreList: (
+    o: {
+      type: string;
+      namespace?: string;
+      q?: string;
+      limit?: number;
+      continue?: string;
+      labelSelector?: string;
+    },
+    signal?: AbortSignal,
+  ) => get<ExploreTable>("/explore/list", o, signal),
+  describe: (
+    type: string,
+    namespace: string | undefined,
+    name: string,
+    signal?: AbortSignal,
+  ) => get<Description>("/explore/describe", { type, namespace, name }, signal),
+  objectYAML: (
+    type: string,
+    namespace: string | undefined,
+    name: string,
+    managed = false,
+    signal?: AbortSignal,
+  ) =>
+    get<{ yaml: string }>(
+      "/explore/yaml",
+      { type, namespace, name, managed: managed ? 1 : undefined },
+      signal,
+    ),
   explain: (t: RCATarget, signal?: AbortSignal) =>
     get<{ provider: string; markdown: string }>(
       "/explain",
@@ -388,4 +424,40 @@ export function prefetchViews(namespace?: string) {
     warm("/assess").catch(ignore); // Networking, Security and the Overview card
     warm("/clusters").catch(ignore);
   });
+}
+
+/** The page of one object in the explorer. */
+export function objectPath(
+  type: string,
+  namespace: string | undefined,
+  name: string,
+  tab?: "describe" | "yaml" | "logs",
+): string {
+  const t = encodeURIComponent(type);
+  const n = encodeURIComponent(name);
+  const base = namespace
+    ? `/explore/${t}/${encodeURIComponent(namespace)}/${n}`
+    : `/explore/${t}/${n}`;
+  return tab && tab !== "describe" ? `${base}?tab=${tab}` : base;
+}
+
+export interface LogStreamParams {
+  namespace: string;
+  pod: string;
+  container?: string;
+  follow?: boolean;
+  previous?: boolean;
+  timestamps?: boolean;
+  tail?: number;
+}
+
+/** URL of the server-sent log stream of a container. */
+export function logsURL(p: LogStreamParams): string {
+  const qs = new URLSearchParams({ namespace: p.namespace, pod: p.pod });
+  if (p.container) qs.set("container", p.container);
+  if (p.follow) qs.set("follow", "1");
+  if (p.previous) qs.set("previous", "1");
+  if (p.timestamps) qs.set("timestamps", "1");
+  qs.set("tail", String(p.tail ?? 500));
+  return `${BASE}/logs?${qs}`;
 }

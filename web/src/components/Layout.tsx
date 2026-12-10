@@ -16,7 +16,7 @@ const NAV: {
   end?: boolean;
   prefetch: (ns?: string) => void;
   /** Shown only when the engine offers it (see /api/v1/info). */
-  needs?: "assess" | "clusters" | "namespaces";
+  needs?: "assess" | "clusters" | "namespaces" | "explore";
 }[] = [
   {
     to: "/",
@@ -46,6 +46,12 @@ const NAV: {
     prefetch: (ns) => void api.deployments(ns).catch(ignore),
   },
   { to: "/events", label: "Events", prefetch: () => {} },
+  {
+    to: "/explore",
+    label: "Explorer",
+    needs: "explore",
+    prefetch: () => void api.exploreTypes().catch(ignore),
+  },
   {
     to: "/rca",
     label: "Root cause",

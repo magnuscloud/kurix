@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/magnuscloud/kurix/internal/assess"
@@ -43,6 +44,13 @@ type Server struct {
 	setup   http.Handler       // local onboarding API; nil when not offered
 	explain *explain.Explainer // nil: "Explain this" is hidden
 	snaps   *Snapshots         // nil: nothing is saved to disk
+	slots   chan struct{}      // concurrent log streams
+	slotsMu sync.Once
+}
+
+func (s *Server) logSlots() chan struct{} {
+	s.slotsMu.Do(func() { s.slots = make(chan struct{}, maxLogStreams) })
+	return s.slots
 }
 
 // Diagnoser is the root-cause engine. The cluster connection manager and
@@ -111,6 +119,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/events", s.snap(s.events))
 	mux.HandleFunc("GET /api/v1/namespaces", s.snap(s.namespaces))
 	mux.HandleFunc("GET /api/v1/namespaces/{name}", s.namespace)
+	mux.HandleFunc("GET /api/v1/explore/types", s.exploreTypes)
+	mux.HandleFunc("GET /api/v1/explore/list", s.exploreList)
+	mux.HandleFunc("GET /api/v1/explore/describe", s.exploreDescribe)
+	mux.HandleFunc("GET /api/v1/explore/yaml", s.exploreYAML)
+	mux.HandleFunc("GET /api/v1/logs", s.logs)
 	mux.HandleFunc("GET /api/v1/watch", s.watch)
 	mux.HandleFunc("GET /api/v1/rca", s.rca)
 	mux.HandleFunc("GET /api/v1/report", s.report)
@@ -202,6 +215,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	_, body["assess"] = s.insp.(Assessor)
 	_, body["clusters"] = s.insp.(Fleet)
 	_, body["namespaces"] = s.insp.(NamespaceViewer)
+	_, body["explore"] = s.insp.(currentInspector)
 	if u, ok := s.insp.(inspect.Unavailable); ok {
 		body["connected"] = false
 		body["connectionError"] = u.Reason.Error()

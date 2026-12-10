@@ -139,6 +139,8 @@ export interface Info {
   clusters?: boolean;
   /** The Namespaces view is available. */
   namespaces?: boolean;
+  /** The resource explorer (any resource type, describe, YAML, logs) is available. */
+  explore?: boolean;
 }
 
 // ---- Setup: AWS SSO and EKS discovery -------------------------------------
@@ -638,4 +640,108 @@ export interface NamespaceDetail extends NamespaceInfo {
   limitRanges: LimitRangeInfo[];
   findingList: Finding[];
   unreadable?: string[];
+}
+
+// ---- Resource explorer ----
+
+/** One kind of object the cluster serves (built-in or custom). */
+export interface ResourceType {
+  /** URL name, kubectl style: "pods", "deployments.apps". */
+  id: string;
+  group: string;
+  version: string;
+  kind: string;
+  resource: string;
+  singular?: string;
+  shortNames?: string[];
+  namespaced: boolean;
+  /** From a CRD or an aggregated API rather than Kubernetes itself. */
+  custom: boolean;
+}
+
+export interface ExploreColumn {
+  name: string;
+  type?: string;
+  /** 0 is shown by default; higher is a "wide" column. */
+  priority?: number;
+}
+
+export interface ExploreRow {
+  name: string;
+  namespace?: string;
+  cells: unknown[];
+}
+
+export interface ExploreTable {
+  type: ResourceType;
+  columns: ExploreColumn[];
+  rows: ExploreRow[];
+  continue?: string;
+  remaining?: number;
+  scanned: number;
+}
+
+export interface KV {
+  key: string;
+  value: string;
+}
+
+export interface DescribeSection {
+  title: string;
+  rows: KV[];
+}
+
+export interface DescribeContainer {
+  name: string;
+  image: string;
+  init?: boolean;
+  ready: boolean;
+  state?: string;
+  reason?: string;
+  restarts: number;
+  lastTermination?: string;
+  ports?: string;
+  resources?: string;
+}
+
+export interface DescribeCondition {
+  type: string;
+  status: string;
+  reason?: string;
+  message?: string;
+  since?: string;
+}
+
+export interface DescribeEvent {
+  type: string;
+  reason: string;
+  message: string;
+  count: number;
+  source?: string;
+  lastSeen: string;
+}
+
+export interface Description {
+  type: ResourceType;
+  name: string;
+  namespace?: string;
+  apiVersion: string;
+  createdAt?: string;
+  summary: KV[];
+  sections?: DescribeSection[];
+  labels?: Record<string, string>;
+  annotations?: Record<string, string>;
+  owners?: { kind: string; name: string; controller?: boolean }[];
+  conditions?: DescribeCondition[];
+  containers?: DescribeContainer[];
+  related?: {
+    typeId: string;
+    kind: string;
+    namespace?: string;
+    name: string;
+    status?: string;
+  }[];
+  events: DescribeEvent[];
+  eventsError?: string;
+  masked?: boolean;
 }

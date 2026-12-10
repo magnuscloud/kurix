@@ -15,6 +15,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/magnuscloud/kurix/internal/explore"
+	"github.com/magnuscloud/kurix/internal/inspect"
 )
 
 // Options selects which cluster to talk to.
@@ -35,6 +38,10 @@ type Client struct {
 	Clientset   kubernetes.Interface
 	ContextName string
 	Host        string
+	// Config is the REST configuration the clientset was built from, for
+	// clients of other kinds (discovery, dynamic) that share its credentials
+	// and transport.
+	Config *rest.Config
 }
 
 // New returns a client. It tries the kubeconfig first and falls back to the
@@ -60,7 +67,7 @@ func New(opts Options) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating clientset: %w", err)
 	}
-	return &Client{Clientset: cs, ContextName: ctxName, Host: cfg.Host}, nil
+	return &Client{Clientset: cs, ContextName: ctxName, Host: cfg.Host, Config: cfg}, nil
 }
 
 func loader(opts Options) clientcmd.ClientConfig {
@@ -147,4 +154,16 @@ func isLoopback(host string) bool {
 	}
 	h := u.Hostname()
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+// Inspector returns the read-only inspector for this connection, with the
+// resource explorer attached.
+func (c *Client) Inspector() *inspect.Inspector {
+	in := inspect.New(c.Clientset, c.ContextName, c.Host)
+	if c.Config != nil {
+		if be, err := explore.NewKubeBackend(c.Config); err == nil {
+			in.WithExplorer(explore.New(be))
+		}
+	}
+	return in
 }

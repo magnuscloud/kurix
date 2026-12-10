@@ -228,7 +228,7 @@ func (m *Manager) Use(ctx context.Context, name string) error {
 		m.noteFailure(err)
 		return err
 	}
-	cn := &conn{name: c.ContextName, insp: inspect.New(c.Clientset, c.ContextName, c.Host), tunnel: tunnel, cluster: cluster, clientset: c.Clientset}
+	cn := &conn{name: c.ContextName, insp: c.Inspector(), tunnel: tunnel, cluster: cluster, clientset: c.Clientset}
 	m.startInformers(cn)
 	m.mu.Lock()
 	m.conns[cn.name] = cn

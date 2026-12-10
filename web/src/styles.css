@@ -281,3 +281,57 @@ td.mono { white-space: nowrap; }
 @media (prefers-color-scheme: dark) {
   .saved-banner { background: #3a3000; border-color: #6b5200; color: #f5e3a0; }
 }
+
+/* Resource explorer */
+.explorer { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 8px; }
+.explorer-main .card:first-child { margin-top: 16px; }
+.type-list { margin-top: 16px; padding: 10px 12px; position: sticky; top: 8px; max-height: calc(100vh - 32px); overflow-y: auto; }
+.type-filter { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; }
+.type-list details { margin: 4px 0; }
+.type-list summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 0; }
+.type-list ul { list-style: none; margin: 0; padding: 0; }
+.type-list li a { display: block; padding: 3px 8px; border-radius: 5px; color: var(--text); font-size: 13px; }
+.type-list li a:hover { background: #f1f5f9; text-decoration: none; }
+.type-list li a.active { background: var(--accent); color: #fff; }
+.type-list li a.active .muted { color: #d1fae5; }
+.explorer-foot { margin: 10px 4px; }
+.row-actions { white-space: nowrap; text-align: right; }
+.row-actions a { margin-left: 12px; font-size: 12px; }
+.tone-text-ok { color: var(--healthy); }
+.tone-text-warn { color: var(--warning); font-weight: 500; }
+.tone-text-bad { color: var(--critical); font-weight: 600; }
+.btn-small { padding: 3px 10px; font-size: 12px; }
+@media (max-width: 900px) { .explorer { grid-template-columns: 1fr; } .type-list { position: static; max-height: 260px; } }
+
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-top: 12px; }
+.tabs button { font: inherit; background: none; border: none; border-bottom: 2px solid transparent; padding: 8px 16px; cursor: pointer; color: var(--muted); }
+.tabs button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 8px 16px 12px; }
+dl.kv dt { color: var(--muted); }
+dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+.pad { padding: 0 16px 12px; }
+
+.log-controls { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; margin: 12px 0 4px; }
+.log-controls .grow { flex: 1 1 220px; }
+.log-controls .check { padding-bottom: 6px; }
+.log-state { margin-left: auto; font-size: 12px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; padding-bottom: 6px; }
+.log-state-streaming { color: var(--healthy); }
+.log-state-streaming .live-dot { animation: live-pulse 1.6s ease-out infinite; box-shadow: 0 0 0 0 rgba(21, 128, 61, .5); }
+.log-state-error { color: var(--critical); }
+.log-box { background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 10px 0; height: calc(100vh - 330px); min-height: 280px; overflow: auto; margin-top: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.5; }
+.log-line { padding: 0 14px; white-space: pre; }
+.log-box.wrap .log-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-line:hover { background: #1e293b; }
+.log-bad { color: #fca5a5; }
+.log-warn { color: #fcd34d; }
+.log-line mark { background: #facc15; color: #111827; border-radius: 2px; }
+.log-note { padding: 4px 14px; color: #94a3b8; font-style: italic; }
+.yaml-card { padding: 4px 0 0; }
+.yaml-card .log-controls { margin: 8px 16px; }
+.yaml-note { margin: 0 16px 6px; }
+pre.yaml { margin: 0; padding: 10px 0; background: #0f172a; color: #e2e8f0; font-size: 12.5px; line-height: 1.5; overflow: auto; max-height: calc(100vh - 300px); border-radius: 0 0 8px 8px; }
+pre.yaml div { padding-right: 14px; white-space: pre; }
+pre.yaml.wrap div { white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.yaml .ln { display: inline-block; width: 44px; padding-right: 12px; text-align: right; color: #64748b; user-select: none; }
+.yaml-hit { background: #854d0e; }
+@media (prefers-reduced-motion: reduce) { .log-state-streaming .live-dot { animation: none; } }

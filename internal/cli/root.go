@@ -79,7 +79,7 @@ func demoClient() *kube.Client {
 func (g *globalOptions) inspector() (*inspect.Inspector, error) {
 	if g.demo {
 		c := demoClient()
-		return inspect.New(c.Clientset, c.ContextName, c.Host).WithLogs(demo.Logs), nil
+		return demo.Wire(inspect.New(c.Clientset, c.ContextName, c.Host), c.Clientset), nil
 	}
 	paths, err := onboard.DefaultPaths()
 	if err != nil {

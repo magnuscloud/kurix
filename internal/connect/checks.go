@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/kube"
 	"github.com/magnuscloud/kurix/internal/onboard"
 	"sync"
@@ -156,7 +155,7 @@ func (m *Manager) warmOne(ctx context.Context, name string) error {
 		tunnel.Stop()
 		return err
 	}
-	cn := &conn{name: c.ContextName, insp: inspect.New(c.Clientset, c.ContextName, c.Host), tunnel: tunnel, cluster: cluster,
+	cn := &conn{name: c.ContextName, insp: c.Inspector(), tunnel: tunnel, cluster: cluster,
 		clientset: c.Clientset, pinned: true, lastUsed: time.Now()}
 	m.mu.Lock()
 	if dup := m.conns[name]; dup != nil { // opened meanwhile by Use

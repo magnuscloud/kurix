@@ -11,6 +11,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/magnuscloud/kurix/internal/explore"
 )
 
 // Inspector reads cluster state through a Kubernetes clientset.
@@ -22,7 +24,9 @@ type Inspector struct {
 	now     func() time.Time
 	cache   *cached // nil: always read from the API server
 	ver     versionOnce
-	logs    LogFunc // nil: read logs from the API server
+	logs    LogFunc           // nil: read logs from the API server
+	stream  LogStreamFunc     // nil: stream logs from the API server
+	explore *explore.Explorer // nil: no resource explorer
 }
 
 // New returns an Inspector. contextName and server are informational only.

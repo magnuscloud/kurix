@@ -138,5 +138,5 @@ func (m *Manager) openForScan(ctx context.Context, name string) (*inspect.Inspec
 		tunnel.Stop()
 		return nil, nil, err
 	}
-	return inspect.New(c.Clientset, c.ContextName, c.Host), func() { tunnel.Stop() }, nil
+	return c.Inspector(), func() { tunnel.Stop() }, nil
 }

@@ -195,6 +195,20 @@ The health report (`kurix report`, *Export* in the UI) now includes the assessme
 
 ---
 
+## Resource explorer
+
+The **Explorer** tab is a k9s-style browser, read-only. It lists every resource type the cluster serves, custom resources (CRDs) included, grouped by API group, with the same columns `kubectl get` shows (tick **Wide** for the extra ones). Filter by namespace, search any column, and open any object for a **Describe** view (status, conditions, containers, related pods, events), its **YAML** (Secret values are never shown, only their sizes; `managedFields` are hidden unless asked for), and, for pods, live **Logs**: follow, previous container, timestamps, tail size, search or filter, download.
+
+Built for slow private clusters: types are discovered once and cached for two minutes, each list is one page of 500 read on demand ("Load more"; a search reads further pages server-side, up to 5,000 objects), no informers are started for these types, and log streams are capped at eight at a time. Exec, port-forward and edits are not part of Kurix yet; they arrive with approval-based remediation.
+
+| Endpoint | Returns |
+| --- | --- |
+| `/api/v1/explore/types` | Every resource type served |
+| `/api/v1/explore/list?type=&namespace=&q=&limit=&continue=` | One page of objects as a table |
+| `/api/v1/explore/describe?type=&namespace=&name=` | Describe view |
+| `/api/v1/explore/yaml?type=&namespace=&name=&managed=1` | The object as YAML |
+| `/api/v1/logs?namespace=&pod=&container=&follow=1&previous=1&timestamps=1&tail=` | Log stream (Server-Sent Events) |
+
 ## Architecture
 
 ```
