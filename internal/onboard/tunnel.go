@@ -328,3 +328,7 @@ func ExplainTunnel(c Cluster, err error, tried []string) error {
 	}
 	return err
 }
+
+// PortOpen reports whether something accepts connections on 127.0.0.1:port,
+// which a live tunnel does and a dead one does not.
+func PortOpen(port int) bool { return dialable(port) }

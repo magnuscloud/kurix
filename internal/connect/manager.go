@@ -80,6 +80,10 @@ type conn struct {
 	// the KeepWarm limit.
 	pinned    bool
 	clientset kubernetes.Interface
+	// Tunnel upkeep (see keepAlive).
+	lastPing time.Time
+	failures int
+	nextTry  time.Time
 }
 
 func (c *conn) close() {
@@ -520,6 +524,7 @@ func (m *Manager) startInformers(cn *conn) {
 			o.ResourceVersion = "0"
 		}
 	}))
+	inspect.WarningEventInformer(f)
 	cn.insp.UseInformers(f)
 	if m.live != nil {
 		m.live.Attach(f, func() bool { return m.isActive(cn) })

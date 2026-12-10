@@ -182,39 +182,82 @@ func withContext(o kube.Options, name string) kube.Options {
 	return o
 }
 
-// keepAlive looks after the pinned connections: it pings each every few
-// minutes (SSM ends a tunnel that sits idle for 20 minutes) and reopens any
-// tunnel that closed.
+// keepAlive looks after every open connection that runs through an SSM
+// tunnel. Every few seconds it checks the tunnel still accepts connections;
+// a dead one is closed together with its informers (which would otherwise
+// retry against a refused port and flood the log) and reopened, backing off
+// while AWS refuses. It also pings live connections every few minutes: SSM
+// ends a tunnel that sits idle for 20 minutes.
 func (m *Manager) keepAlive() {
-	for range time.Tick(4 * time.Minute) {
+	for range time.Tick(15 * time.Second) {
 		m.mu.RLock()
-		var pinned []*conn
+		var all []*conn
 		seen := map[*conn]bool{}
 		for _, c := range m.conns {
-			if c.pinned && !seen[c] {
+			if (c.pinned || c == m.active) && !seen[c] {
 				seen[c] = true
-				pinned = append(pinned, c)
+				all = append(all, c)
 			}
 		}
 		m.mu.RUnlock()
-		for _, c := range pinned {
-			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-			if c.tunnel != nil && !tunnelAlive(c.tunnel) && c.cluster != nil {
-				m.log.Info("reopening a closed SSM tunnel", "context", c.name)
-				if nt, err := onboard.StartTunnelAuto(ctx, m.paths, *c.cluster); err == nil {
-					m.mu.Lock()
-					c.tunnel = nt
-					m.mu.Unlock()
-				} else {
-					m.log.Warn("could not reopen the SSM tunnel", "context", c.name, "err", err)
-					m.setCheck(ClusterCheck{Context: c.name, State: "failed", Message: err.Error(), CheckedAt: time.Now().UTC()})
-				}
-			} else if c.clientset != nil {
-				_, _ = c.clientset.Discovery().ServerVersion()
-			}
-			cancel()
+		for _, c := range all {
+			m.upkeep(c)
 		}
 	}
+}
+
+func (m *Manager) upkeep(c *conn) {
+	m.mu.RLock()
+	t, cluster := c.tunnel, c.cluster
+	m.mu.RUnlock()
+	if t == nil || cluster == nil {
+		if c.clientset != nil && time.Since(c.lastPing) > 4*time.Minute {
+			c.lastPing = time.Now()
+			_, _ = c.clientset.Discovery().ServerVersion()
+		}
+		return
+	}
+	if tunnelAlive(t) && onboard.PortOpen(t.Port) {
+		c.failures = 0
+		if c.clientset != nil && time.Since(c.lastPing) > 4*time.Minute {
+			c.lastPing = time.Now()
+			_, _ = c.clientset.Discovery().ServerVersion()
+		}
+		return
+	}
+	// Dead: stop the informers first, so they stop retrying.
+	m.mu.Lock()
+	stop := c.stop
+	c.stop = nil
+	m.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if time.Now().Before(c.nextTry) {
+		return
+	}
+	m.log.Info("SSM tunnel is down; reopening", "context", c.name)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	t.Stop()
+	nt, err := onboard.StartTunnelAuto(ctx, m.paths, *cluster)
+	if err != nil {
+		c.failures++
+		back := 15 * time.Second << min(c.failures, 5)
+		if back > 5*time.Minute {
+			back = 5 * time.Minute
+		}
+		c.nextTry = time.Now().Add(back)
+		m.log.Warn("could not reopen the SSM tunnel", "context", c.name, "err", err, "retry_in", back.String())
+		m.setCheck(ClusterCheck{Context: c.name, State: "failed", Message: err.Error(), CheckedAt: time.Now().UTC()})
+		return
+	}
+	c.failures = 0
+	m.mu.Lock()
+	c.tunnel = nt
+	m.mu.Unlock()
+	m.setCheck(ClusterCheck{Context: c.name, State: "ok", CheckedAt: time.Now().UTC()})
+	m.startInformers(c)
 }
 
 // explainFor adds to a failure what to try next. A cluster set to Direct

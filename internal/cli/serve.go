@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -62,6 +65,9 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 				klog.SetLogger(logr.Discard())
 			}
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+			if verbose {
+				klog.SetLogger(throttledKlog(log))
+			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
@@ -148,4 +154,25 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "log every API request and cluster error to the terminal")
 	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:8080", "listen address (use 0.0.0.0:8080 inside a cluster)")
 	return cmd
+}
+
+// throttledKlog sends client-go's own log lines (reflector retries and the
+// like) to log, each distinct message at most once a minute, so one dead
+// connection does not bury everything else.
+func throttledKlog(log *slog.Logger) logr.Logger {
+	var mu sync.Mutex
+	last := map[string]time.Time{}
+	return funcr.New(func(prefix, args string) {
+		key := args
+		if len(key) > 160 {
+			key = key[:160]
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if t, ok := last[key]; ok && time.Since(t) < time.Minute {
+			return
+		}
+		last[key] = time.Now()
+		log.Info("client-go: " + strings.TrimSpace(prefix+" "+args))
+	}, funcr.Options{})
 }

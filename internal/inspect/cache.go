@@ -3,6 +3,8 @@ package inspect
 import (
 	"context"
 	"errors"
+	coreinformers "k8s.io/client-go/informers/core/v1"
+	"k8s.io/client-go/kubernetes"
 	"sync"
 	"time"
 
@@ -130,7 +132,10 @@ func (in *Inspector) listDeployments(ctx context.Context, ns string) ([]appsv1.D
 }
 
 func (in *Inspector) listEvents(ctx context.Context, ns string, warningOnly bool) ([]corev1.Event, error) {
-	if in.fromCache("events") {
+	// The events informer only holds Warning events (see WarningEventInformer):
+	// the full event set of a busy cluster is too large to load over a tunnel.
+	// Views of every event type list directly instead.
+	if warningOnly && in.fromCache("events") {
 		var l []*corev1.Event
 		var err error
 		if ns == "" {
@@ -140,7 +145,7 @@ func (in *Inspector) listEvents(ctx context.Context, ns string, warningOnly bool
 		}
 		return derefAll(l), err
 	}
-	if in.cache != nil {
+	if warningOnly && in.cache != nil {
 		// The events informer is still on its first LIST. A second, paged
 		// LIST with a field selector forces a slow scan on the API server
 		// and was the one thing still timing out over the tunnel, so wait
@@ -150,6 +155,16 @@ func (in *Inspector) listEvents(ctx context.Context, ns string, warningOnly bool
 	opts := metav1.ListOptions{}
 	if warningOnly {
 		opts.FieldSelector = "type=" + corev1.EventTypeWarning
+	}
+	if in.cache != nil {
+		// A tunnelled cluster: one request answered from the API server's own
+		// cache (resourceVersion 0 ignores paging), not a scan through etcd.
+		opts.ResourceVersion = "0"
+		r, err := in.cs.CoreV1().Events(ns).List(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		return r.Items, nil
 	}
 	opts.Limit = pageSize
 	var out []corev1.Event
@@ -236,4 +251,20 @@ func (in *Inspector) CacheSynced() bool {
 		}
 	}
 	return true
+}
+
+// WarningEventInformer registers an events informer on f that lists and
+// watches only Warning events, the first LIST answered from the API server's
+// cache. Call it before UseInformers.
+func WarningEventInformer(f informers.SharedInformerFactory) {
+	f.InformerFor(&corev1.Event{}, func(cs kubernetes.Interface, resync time.Duration) cache.SharedIndexInformer {
+		return coreinformers.NewFilteredEventInformer(cs, metav1.NamespaceAll, resync,
+			cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
+			func(o *metav1.ListOptions) {
+				o.FieldSelector = "type=" + corev1.EventTypeWarning
+				if !o.Watch {
+					o.ResourceVersion = "0"
+				}
+			})
+	})
 }
