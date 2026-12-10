@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Empty, Page } from "../components/Page";
 import { StatusBadge } from "../components/StatusBadge";
 import { api, findingTarget, rcaPath, reportURL } from "../lib/api";
+import { useNamespace } from "../components/Filters";
 import { useApi } from "../lib/useApi";
 import { ResourceLink } from "../components/ResourceLink";
 
@@ -15,10 +16,16 @@ export function Diagnose() {
     refreshedAt,
     reload,
   } = useApi((s) => api.health(s), [], 30_000, ["pods", "deployments", "jobs"]);
-  const problems = (h?.findings ?? []).flatMap((f) => {
+  const [ns, setNs] = useNamespace();
+  const all = (h?.findings ?? []).flatMap((f) => {
     const t = findingTarget(f);
     return t ? [{ f, t }] : [];
   });
+  const problems = ns ? all.filter(({ t }) => t.namespace === ns) : all;
+  // Every namespace, with how many failing workloads it has.
+  const counts = new Map<string, number>();
+  for (const { t } of all) counts.set(t.namespace, (counts.get(t.namespace) ?? 0) + 1);
+  const names = Array.from(new Set([...(h?.namespaces.map((n) => n.name) ?? []), ...(ns ? [ns] : [])])).sort();
   return (
     <Page
       title="Root-cause analysis"
@@ -29,6 +36,17 @@ export function Diagnose() {
       onRefresh={reload}
       actions={
         <>
+          <label className="field">
+            <span>Namespace</span>
+            <select value={ns} onChange={(e) => setNs(e.target.value)}>
+              <option value="">All namespaces ({all.length})</option>
+              {names.map((n) => (
+                <option key={n} value={n}>
+                  {n} ({counts.get(n) ?? 0})
+                </option>
+              ))}
+            </select>
+          </label>
           <a className="btn" href={reportURL("md")} download>
             Report (Markdown)
           </a>
@@ -39,9 +57,9 @@ export function Diagnose() {
       }
     >
       <div className="card">
-        <h2>Failing workloads</h2>
+        <h2>Failing workloads{ns ? ` in ${ns}` : ""}</h2>
         {h && problems.length === 0 ? (
-          <Empty>No failing workloads. Diagnose any workload below.</Empty>
+          <Empty>{ns ? `No failing workloads in ${ns}.` : "No failing workloads."} Diagnose any workload below.</Empty>
         ) : (
           <table>
             <thead>

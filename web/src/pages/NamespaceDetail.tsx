@@ -404,7 +404,12 @@ function Findings({
           <Empty>No health problems in this namespace.</Empty>
         ) : (
           <>
-            {failing > 0 && <p className="muted small">Root-cause analysis is available for the failing workloads below.</p>}
+            {failing > 0 && (
+              <p className="muted small">
+                Root-cause analysis is available for the failing workloads below.{" "}
+                <Link to={`/rca?ns=${encodeURIComponent(d.name)}`}>Open Root cause for this namespace →</Link>
+              </p>
+            )}
             <table>
               <thead>
                 <tr>
