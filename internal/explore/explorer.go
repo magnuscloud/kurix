@@ -22,68 +22,87 @@ type Explorer struct {
 	be  Backend
 	now func() time.Time
 
-	mu    sync.Mutex
-	types []ResourceType
-	at    time.Time
-	busy  chan struct{} // non-nil while a discovery runs
+	mu      sync.Mutex
+	types   []ResourceType
+	at      time.Time
+	busy    chan struct{} // non-nil while a discovery runs
+	lastErr error
 }
 
 // New returns an Explorer over be.
 func New(be Backend) *Explorer { return &Explorer{be: be, now: time.Now} }
 
 // Types returns every resource type the cluster serves that can be read,
-// built-in types first. The catalog is cached for a couple of minutes; a
-// discovery that fails after one succeeded keeps serving the old catalog.
+// built-in types first. Discovery asks the API server for every API group,
+// which takes a while over a tunnel, so it runs on its own (not tied to the
+// request that wanted it, which a page change would cancel) and its result is
+// kept: an old catalog is served at once while a new one is fetched behind it,
+// and a discovery that fails after one succeeded keeps the old catalog.
 func (e *Explorer) Types(ctx context.Context) ([]ResourceType, error) {
-	for {
-		e.mu.Lock()
-		if e.types != nil && e.now().Sub(e.at) < typesTTL {
-			t := e.types
-			e.mu.Unlock()
-			return t, nil
-		}
-		if e.busy != nil { // someone else is discovering: wait for them
-			wait := e.busy
-			e.mu.Unlock()
-			select {
-			case <-wait:
-				continue
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
-		e.busy = make(chan struct{})
-		e.mu.Unlock()
-		break
-	}
-	ts, err := e.be.Discover(ctx)
 	e.mu.Lock()
-	defer func() {
-		close(e.busy)
-		e.busy = nil
+	if e.types != nil {
+		t := e.types
+		if e.now().Sub(e.at) >= typesTTL && e.busy == nil {
+			e.refresh()
+		}
 		e.mu.Unlock()
-	}()
-	if err != nil {
-		if e.types != nil {
-			return e.types, nil
-		}
-		return nil, err
+		return t, nil
 	}
-	sort.SliceStable(ts, func(i, j int) bool {
-		a, b := ts[i], ts[j]
-		if a.Custom != b.Custom {
-			return !a.Custom
+	if e.busy == nil {
+		e.refresh()
+	}
+	wait := e.busy
+	e.mu.Unlock()
+	select {
+	case <-wait:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.types != nil {
+		return e.types, nil
+	}
+	return nil, e.lastErr
+}
+
+// refresh starts a discovery in the background. e.mu must be held.
+func (e *Explorer) refresh() {
+	done := make(chan struct{})
+	e.busy = done
+	go func() {
+		bg, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		ts, err := e.be.Discover(bg)
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		defer func() {
+			e.busy = nil
+			close(done)
+		}()
+		if err != nil {
+			e.lastErr = err
+			e.at = e.now() // do not retry on every request
+			if e.types == nil {
+				e.at = time.Time{}
+			}
+			return
 		}
-		if (a.Group == "") != (b.Group == "") {
-			return a.Group == ""
-		}
-		if a.Group != b.Group {
-			return a.Group < b.Group
-		}
-		return a.Resource < b.Resource
-	})
-	e.types, e.at = ts, e.now()
-	return ts, nil
+		sort.SliceStable(ts, func(i, j int) bool {
+			a, b := ts[i], ts[j]
+			if a.Custom != b.Custom {
+				return !a.Custom
+			}
+			if (a.Group == "") != (b.Group == "") {
+				return a.Group == ""
+			}
+			if a.Group != b.Group {
+				return a.Group < b.Group
+			}
+			return a.Resource < b.Resource
+		})
+		e.types, e.at, e.lastErr = ts, e.now(), nil
+	}()
 }
 
 // Resolve finds a type by its ID, or by anything kubectl accepts: the plural,

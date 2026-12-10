@@ -143,7 +143,7 @@ func (in *Inspector) Namespaces(ctx context.Context) ([]NamespaceInfo, error) {
 	)
 	run := func(f func()) { wg.Add(1); go func() { defer wg.Done(); f() }() }
 	run(func() {
-		l, err := in.cs.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+		l, err := in.cs.CoreV1().Namespaces().List(ctx, cheapList)
 		mu.Lock()
 		defer mu.Unlock()
 		if err != nil {
@@ -153,7 +153,7 @@ func (in *Inspector) Namespaces(ctx context.Context) ([]NamespaceInfo, error) {
 		nsList = l.Items
 	})
 	run(func() {
-		if l, err := in.cs.CoreV1().Services("").List(ctx, metav1.ListOptions{}); err == nil {
+		if l, err := in.cs.CoreV1().Services("").List(ctx, cheapList); err == nil {
 			mu.Lock()
 			for i := range l.Items {
 				cnt(l.Items[i].Namespace).services++
@@ -162,7 +162,7 @@ func (in *Inspector) Namespaces(ctx context.Context) ([]NamespaceInfo, error) {
 		}
 	})
 	run(func() {
-		if l, err := in.cs.AppsV1().StatefulSets("").List(ctx, metav1.ListOptions{}); err == nil {
+		if l, err := in.cs.AppsV1().StatefulSets("").List(ctx, cheapList); err == nil {
 			mu.Lock()
 			for i := range l.Items {
 				c := cnt(l.Items[i].Namespace)
@@ -175,7 +175,7 @@ func (in *Inspector) Namespaces(ctx context.Context) ([]NamespaceInfo, error) {
 		}
 	})
 	run(func() {
-		if l, err := in.cs.AppsV1().DaemonSets("").List(ctx, metav1.ListOptions{}); err == nil {
+		if l, err := in.cs.AppsV1().DaemonSets("").List(ctx, cheapList); err == nil {
 			mu.Lock()
 			for i := range l.Items {
 				c := cnt(l.Items[i].Namespace)
@@ -188,7 +188,7 @@ func (in *Inspector) Namespaces(ctx context.Context) ([]NamespaceInfo, error) {
 		}
 	})
 	run(func() {
-		if l, err := in.cs.BatchV1().CronJobs("").List(ctx, metav1.ListOptions{}); err == nil {
+		if l, err := in.cs.BatchV1().CronJobs("").List(ctx, cheapList); err == nil {
 			mu.Lock()
 			for i := range l.Items {
 				cnt(l.Items[i].Namespace).workloads++
@@ -295,20 +295,11 @@ func (in *Inspector) Namespaces(ctx context.Context) ([]NamespaceInfo, error) {
 
 // Namespace returns the detail view of one namespace (read-only).
 func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDetail, error) {
-	all, err := in.Namespaces(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var d *NamespaceDetail
-	for i := range all {
-		if all[i].Name == name {
-			d = &NamespaceDetail{NamespaceInfo: all[i]}
-			break
-		}
-	}
-	if d == nil {
-		return nil, ErrNamespaceNotFound
-	}
+	// Only this namespace is read: summarising every namespace of the cluster
+	// first (every service, pod and workload) made this view take a minute
+	// over a tunnel.
+	d := &NamespaceDetail{NamespaceInfo: NamespaceInfo{Name: name, Phase: string(corev1.NamespaceActive), Status: StatusHealthy}}
+	nsMissing := false
 	d.WorkloadList, d.PodList, d.ServiceList = []WorkloadInfo{}, []PodInfo{}, []ServiceInfo{}
 	d.Events, d.Quotas, d.LimitRanges, d.FindingList = []EventInfo{}, []QuotaInfo{}, []LimitRangeInfo{}, []Finding{}
 
@@ -342,7 +333,19 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		if err == nil {
 			mu.Lock()
 			d.Labels = ns.Labels
+			d.CreatedAt = ns.CreationTimestamp.Time
+			if ns.Status.Phase != "" {
+				d.Phase = string(ns.Status.Phase)
+			}
+			if ns.Status.Phase == corev1.NamespaceTerminating {
+				d.Status = worse(d.Status, StatusWarning)
+			}
 			mu.Unlock()
+		} else if apierrors.IsNotFound(err) {
+			mu.Lock()
+			nsMissing = true
+			mu.Unlock()
+			return nil
 		}
 		return err
 	})
@@ -356,7 +359,7 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		return err
 	})
 	read("statefulsets", func() error {
-		l, err := cs.AppsV1().StatefulSets(name).List(ctx, metav1.ListOptions{})
+		l, err := cs.AppsV1().StatefulSets(name).List(ctx, cheapList)
 		if err == nil {
 			for i := range l.Items {
 				add(statefulSetWorkload(&l.Items[i]))
@@ -365,7 +368,7 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		return err
 	})
 	read("daemonsets", func() error {
-		l, err := cs.AppsV1().DaemonSets(name).List(ctx, metav1.ListOptions{})
+		l, err := cs.AppsV1().DaemonSets(name).List(ctx, cheapList)
 		if err == nil {
 			for i := range l.Items {
 				add(daemonSetWorkload(&l.Items[i]))
@@ -374,7 +377,7 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		return err
 	})
 	read("cronjobs", func() error {
-		l, err := cs.BatchV1().CronJobs(name).List(ctx, metav1.ListOptions{})
+		l, err := cs.BatchV1().CronJobs(name).List(ctx, cheapList)
 		if err == nil {
 			for i := range l.Items {
 				c := &l.Items[i]
@@ -389,7 +392,7 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		return err
 	})
 	read("jobs", func() error {
-		l, err := cs.BatchV1().Jobs(name).List(ctx, metav1.ListOptions{})
+		l, err := cs.BatchV1().Jobs(name).List(ctx, cheapList)
 		if err == nil {
 			for i := range l.Items {
 				add(jobWorkload(&l.Items[i]))
@@ -416,12 +419,12 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		return err
 	})
 	read("services", func() error {
-		l, err := cs.CoreV1().Services(name).List(ctx, metav1.ListOptions{})
+		l, err := cs.CoreV1().Services(name).List(ctx, cheapList)
 		if err != nil {
 			return err
 		}
 		ready, notReady := map[string]int{}, map[string]int{}
-		if es, eerr := cs.DiscoveryV1().EndpointSlices(name).List(ctx, metav1.ListOptions{}); eerr == nil {
+		if es, eerr := cs.DiscoveryV1().EndpointSlices(name).List(ctx, cheapList); eerr == nil {
 			for i := range es.Items {
 				svc := es.Items[i].Labels[discoveryv1.LabelServiceName]
 				for _, e := range es.Items[i].Endpoints {
@@ -448,7 +451,7 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		return nil
 	})
 	read("resource quotas", func() error {
-		l, err := cs.CoreV1().ResourceQuotas(name).List(ctx, metav1.ListOptions{})
+		l, err := cs.CoreV1().ResourceQuotas(name).List(ctx, cheapList)
 		if err == nil {
 			mu.Lock()
 			for i := range l.Items {
@@ -459,7 +462,7 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 		return err
 	})
 	read("limit ranges", func() error {
-		l, err := cs.CoreV1().LimitRanges(name).List(ctx, metav1.ListOptions{})
+		l, err := cs.CoreV1().LimitRanges(name).List(ctx, cheapList)
 		if err == nil {
 			mu.Lock()
 			for i := range l.Items {
@@ -478,6 +481,37 @@ func (in *Inspector) Namespace(ctx context.Context, name string) (*NamespaceDeta
 			if ns, _, ok := strings.Cut(f.Name, "/"); ok && ns == name && f.Kind != "Node" {
 				d.FindingList = append(d.FindingList, f)
 			}
+		}
+		for _, hn := range h.Namespaces {
+			if hn.Name == name {
+				d.Status = worse(d.Status, hn.Status)
+			}
+		}
+	}
+	if nsMissing && len(d.PodList) == 0 && len(d.WorkloadList) == 0 {
+		return nil, ErrNamespaceNotFound
+	}
+	// The summary numbers come from what was just read.
+	d.Findings = len(d.FindingList)
+	d.Services = len(d.ServiceList)
+	d.Pods = len(d.PodList)
+	for _, p := range d.PodList {
+		if p.Phase == string(corev1.PodRunning) {
+			d.RunningPods++
+		}
+		if p.Status != StatusHealthy {
+			d.UnhealthyPods++
+		}
+	}
+	d.Workloads = len(d.WorkloadList)
+	for _, w := range d.WorkloadList {
+		if w.Status != StatusHealthy {
+			d.UnhealthyWorkloads++
+		}
+	}
+	for _, e := range d.Events {
+		if e.Type == corev1.EventTypeWarning {
+			d.WarningEvents++
 		}
 	}
 	sort.Strings(d.Unreadable)
@@ -619,3 +653,7 @@ func resourceList(r corev1.ResourceList) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// cheapList is answered from the API server's own cache: nothing here needs a
+// consistent read from etcd, and over a tunnel the difference is seconds.
+var cheapList = metav1.ListOptions{ResourceVersion: "0"}

@@ -122,6 +122,14 @@ func (m *Manager) prewarmAssess() {
 				time.Sleep(500 * time.Millisecond)
 			}
 		}
+		if in, err := m.Current(); err == nil {
+			// The resource explorer's catalog of API types, so its page opens ready.
+			if ex := in.Explorer(); ex != nil {
+				bg, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+				_, _ = ex.Types(bg)
+				cancel()
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		_, _ = m.Assess(ctx, assess.Options{})
