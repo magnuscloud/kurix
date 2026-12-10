@@ -197,7 +197,7 @@ export function Layout() {
       <div className="shell">
         <aside className="sidebar">
           <div className="brand">
-            <img src="/favicon.svg" alt="" width={30} height={30} />
+            <img src="/favicon.svg?v=hexk" alt="" width={30} height={30} />
             <div>
               <strong>Kurix</strong>
               <span>Intelligent Kubernetes Operations</span>
