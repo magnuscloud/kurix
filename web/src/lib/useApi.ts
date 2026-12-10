@@ -25,7 +25,15 @@ export function useApi<T>(
   liveKinds?: LiveKind[],
 ): ApiState<T> {
   const { connected } = useLive();
-  const liveTick = useLiveTick(liveKinds);
+  const rawTick = useLiveTick(liveKinds);
+  // Live changes arrive in bursts (a rollout touches dozens of pods): re-fetch
+  // once the burst settles, not for every one.
+  const [liveTick, setLiveTick] = useState(rawTick);
+  useEffect(() => {
+    if (rawTick === liveTick) return;
+    const id = window.setTimeout(() => setLiveTick(rawTick), 1_500);
+    return () => window.clearTimeout(id);
+  }, [rawTick, liveTick]);
   const gen = useClusterGeneration();
   const key = `${gen}|${fn.toString()}|${JSON.stringify(deps)}`;
   const [data, setData] = useState<T | undefined>(() => viewCacheGet<T>(key));

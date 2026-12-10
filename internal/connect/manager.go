@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/magnuscloud/kurix/internal/assess"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"log/slog"
@@ -35,7 +36,8 @@ type Manager struct {
 	checkMap map[string]ClusterCheck
 
 	keepAliveOnce sync.Once
-	assessC       assessCache
+	assessC       swr[*assess.Report]
+	rcaC          swr[*rca.Report]
 	informersBusy atomic.Bool
 	activeScan    atomic.Bool
 
@@ -485,13 +487,6 @@ func (m *Manager) NamespaceSection(ctx context.Context, name, section string) (a
 
 // Diagnose finds the probable root cause of a failing workload on the
 // current cluster (read-only).
-func (m *Manager) Diagnose(ctx context.Context, t rca.Target) (*rca.Report, error) {
-	in, err := m.Current()
-	if err != nil {
-		return nil, err
-	}
-	return rca.Engine{Inspector: in}.Diagnose(ctx, t)
-}
 
 // DiagnoseAll diagnoses the workloads behind the health findings.
 func (m *Manager) DiagnoseAll(ctx context.Context, h *inspect.ClusterHealth, max int) []*rca.Report {

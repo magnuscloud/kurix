@@ -78,7 +78,7 @@ const NAV: {
 ];
 
 export function Layout() {
-  const info = useApi((s) => api.info(s), [], 15_000);
+  const info = useApi((s) => api.info(s), [], 30_000);
   const connected = info.data?.connected !== false;
   const liveEnabled = !!info.data?.connected && !!info.data?.live;
   const { search, pathname } = useLocation();

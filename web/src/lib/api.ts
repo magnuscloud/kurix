@@ -81,8 +81,14 @@ async function post<T>(
 // Recent GETs, shared by every caller: a page that mounts right after a
 // prefetch (or while another component loads the same data) gets the
 // response that is already on its way instead of a second round trip.
-const SHARE_MS = 2_000;
-const recent = new Map<string, { at: number; promise: Promise<unknown> }>();
+// A request that is still running is shared by everyone who asks for it, and
+// so is its answer for SHARE_MS after it arrives: several components ask for
+// health or info at once, and one round trip serves them all.
+const SHARE_MS = 1_500;
+const recent = new Map<
+  string,
+  { at: number; settledAt?: number; promise: Promise<unknown> }
+>();
 
 /** Forgets shared responses, e.g. after switching to another cluster. */
 export function clearShared() {
@@ -127,14 +133,19 @@ function noteResponse(r: Response): Response {
   if (ts) {
     if (!cachedAt || ts < cachedAt) setCachedAt(ts);
     if (refreshTimer === undefined) {
+      // Ask the pages to refresh while saved data is shown, less often the
+      // longer it lasts, and give up after ten minutes.
+      const began = Date.now();
+      let wait = 2_500;
       refreshTimer = window.setTimeout(function again() {
         refreshTimer = undefined;
-        if (!cachedAt) return;
+        if (!cachedAt || Date.now() - began > 600_000) return;
         recent.clear();
         warmed.clear();
         window.dispatchEvent(new Event("kurix:refresh"));
-        refreshTimer = window.setTimeout(again, 4_000);
-      }, 2_500);
+        wait = Math.min(wait * 2, 30_000);
+        refreshTimer = window.setTimeout(again, wait);
+      }, wait);
     }
   } else if (
     cachedAt &&
@@ -187,17 +198,30 @@ function get<T>(
   if (ahead && Date.now() - ahead.at < WARM_MS) {
     promise = ahead.promise as Promise<T>;
     recent.set(url, { at: Date.now(), promise });
-  } else if (hit && Date.now() - hit.at < SHARE_MS) {
+  } else if (
+    hit &&
+    (hit.settledAt === undefined || Date.now() - hit.settledAt < SHARE_MS)
+  ) {
     promise = hit.promise as Promise<T>;
   } else {
     // Not tied to one caller's signal: others may share this response.
     promise = fetch(url, { headers: { Accept: "application/json" } }).then(
       (r) => parse<T>(noteResponse(r)),
     );
-    recent.set(url, { at: Date.now(), promise });
-    promise.catch(() => {
-      if (recent.get(url)?.promise === promise) recent.delete(url);
-    });
+    const entry: {
+      at: number;
+      settledAt?: number;
+      promise: Promise<unknown>;
+    } = { at: Date.now(), promise };
+    recent.set(url, entry);
+    promise.then(
+      () => {
+        entry.settledAt = Date.now();
+      },
+      () => {
+        if (recent.get(url)?.promise === promise) recent.delete(url);
+      },
+    );
   }
   if (!signal) return promise;
   return new Promise<T>((resolve, reject) => {
@@ -224,15 +248,35 @@ export const api = {
     get<NamespaceDetail>(`/namespaces/${encodeURIComponent(name)}`, {}, signal),
   /** Lazily loaded tabs of a namespace's detail (one request each). */
   nsConfig: (name: string, signal?: AbortSignal) =>
-    get<NamespaceConfig>(`/namespaces/${encodeURIComponent(name)}/config`, {}, signal),
+    get<NamespaceConfig>(
+      `/namespaces/${encodeURIComponent(name)}/config`,
+      {},
+      signal,
+    ),
   nsNetwork: (name: string, signal?: AbortSignal) =>
-    get<NamespaceNetwork>(`/namespaces/${encodeURIComponent(name)}/network`, {}, signal),
+    get<NamespaceNetwork>(
+      `/namespaces/${encodeURIComponent(name)}/network`,
+      {},
+      signal,
+    ),
   nsStorage: (name: string, signal?: AbortSignal) =>
-    get<NamespaceStorage>(`/namespaces/${encodeURIComponent(name)}/storage`, {}, signal),
+    get<NamespaceStorage>(
+      `/namespaces/${encodeURIComponent(name)}/storage`,
+      {},
+      signal,
+    ),
   nsAccess: (name: string, signal?: AbortSignal) =>
-    get<NamespaceAccess>(`/namespaces/${encodeURIComponent(name)}/access`, {}, signal),
+    get<NamespaceAccess>(
+      `/namespaces/${encodeURIComponent(name)}/access`,
+      {},
+      signal,
+    ),
   nsUsage: (name: string, signal?: AbortSignal) =>
-    get<NamespaceUsage>(`/namespaces/${encodeURIComponent(name)}/usage`, {}, signal),
+    get<NamespaceUsage>(
+      `/namespaces/${encodeURIComponent(name)}/usage`,
+      {},
+      signal,
+    ),
   deployments: (namespace?: string, signal?: AbortSignal) =>
     get<DeploymentInfo[]>("/deployments", { namespace }, signal),
   events: (
