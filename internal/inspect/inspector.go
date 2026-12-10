@@ -22,6 +22,7 @@ type Inspector struct {
 	now     func() time.Time
 	cache   *cached // nil: always read from the API server
 	ver     versionOnce
+	logs    LogFunc // nil: read logs from the API server
 }
 
 // New returns an Inspector. contextName and server are informational only.

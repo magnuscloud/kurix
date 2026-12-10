@@ -1,0 +1,140 @@
+import { useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Empty, Page } from "../components/Page";
+import { StatusBadge } from "../components/StatusBadge";
+import { api, findingTarget, rcaPath, reportURL } from "../lib/api";
+import { useApi } from "../lib/useApi";
+
+/** Problems Kurix can diagnose, and a form to diagnose any workload. */
+export function Diagnose() {
+  const {
+    data: h,
+    error,
+    loading,
+    refreshedAt,
+    reload,
+  } = useApi((s) => api.health(s), [], 30_000, ["pods", "deployments", "jobs"]);
+  const problems = (h?.findings ?? []).flatMap((f) => {
+    const t = findingTarget(f);
+    return t ? [{ f, t }] : [];
+  });
+  return (
+    <Page
+      title="Root-cause analysis"
+      subtitle="Evidence-based diagnosis: logs, events, status, rollout diff and related objects"
+      loading={loading}
+      error={error}
+      refreshedAt={refreshedAt}
+      onRefresh={reload}
+      actions={
+        <>
+          <a className="btn" href={reportURL("md")} download>
+            Report (Markdown)
+          </a>
+          <a className="btn btn-primary" href={reportURL("pdf")} download>
+            Report (PDF)
+          </a>
+        </>
+      }
+    >
+      <div className="card">
+        <h2>Failing workloads</h2>
+        {h && problems.length === 0 ? (
+          <Empty>No failing workloads. Diagnose any workload below.</Empty>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>Severity</th>
+                <th>Workload</th>
+                <th>Symptom</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {problems.map(({ f, t }) => (
+                <tr key={`${t.kind}/${t.namespace}/${t.name}`}>
+                  <td>
+                    <StatusBadge status={f.severity} />
+                  </td>
+                  <td>
+                    <span className="muted">{t.kind}</span> {t.namespace}/
+                    {t.name}
+                  </td>
+                  <td>{f.message}</td>
+                  <td>
+                    <Link className="btn btn-small btn-primary" to={rcaPath(t)}>
+                      Diagnose
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <DiagnoseForm />
+      <p className="muted small">
+        Kurix runs deterministic rules against the evidence and cites it for
+        every cause; when nothing matches it says "unknown". No AI model is
+        used, nothing in the cluster is changed, and Secret values are never
+        read.
+      </p>
+    </Page>
+  );
+}
+
+function DiagnoseForm() {
+  const nav = useNavigate();
+  const [ns, setNs] = useState("default");
+  const [kind, setKind] = useState("Deployment");
+  const [name, setName] = useState("");
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (name.trim())
+      nav(
+        rcaPath({ namespace: ns.trim() || "default", kind, name: name.trim() }),
+      );
+  };
+  return (
+    <form className="card rca-card" onSubmit={submit}>
+      <h2>Diagnose a workload</h2>
+      <div className="form-row">
+        <label className="field">
+          Namespace
+          <input value={ns} onChange={(e) => setNs(e.target.value)} />
+        </label>
+        <label className="field">
+          Kind
+          <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            {[
+              "Deployment",
+              "StatefulSet",
+              "DaemonSet",
+              "Job",
+              "CronJob",
+              "Pod",
+            ].map((k) => (
+              <option key={k}>{k}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          Name
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="payment-service"
+          />
+        </label>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={!name.trim()}
+        >
+          Diagnose
+        </button>
+      </div>
+    </form>
+  );
+}

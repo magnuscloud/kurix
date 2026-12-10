@@ -13,8 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/magnuscloud/kurix/internal/explain"
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/live"
+	"github.com/magnuscloud/kurix/internal/rca"
+	"github.com/magnuscloud/kurix/internal/report"
 	"github.com/magnuscloud/kurix/internal/version"
 )
 
@@ -34,9 +37,20 @@ type Server struct {
 	ui      fs.FS // may be nil when the UI was not built
 	log     *slog.Logger
 	timeout time.Duration
-	live    *live.Hub    // nil when live updates are off
-	setup   http.Handler // local onboarding API; nil when not offered
+	live    *live.Hub          // nil when live updates are off
+	setup   http.Handler       // local onboarding API; nil when not offered
+	explain *explain.Explainer // nil: "Explain this" is hidden
 }
+
+// Diagnoser is the root-cause engine. The cluster connection manager and
+// rca.Engine implement it.
+type Diagnoser interface {
+	Diagnose(ctx context.Context, t rca.Target) (*rca.Report, error)
+	DiagnoseAll(ctx context.Context, h *inspect.ClusterHealth, max int) []*rca.Report
+}
+
+// WithExplainer enables "Explain this" with a configured AI provider.
+func WithExplainer(e *explain.Explainer) Option { return func(s *Server) { s.explain = e } }
 
 // Option configures a Server.
 type Option func(*Server)
@@ -76,6 +90,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/deployments", s.deployments)
 	mux.HandleFunc("GET /api/v1/events", s.events)
 	mux.HandleFunc("GET /api/v1/watch", s.watch)
+	mux.HandleFunc("GET /api/v1/rca", s.rca)
+	mux.HandleFunc("GET /api/v1/report", s.report)
+	if s.explain.Enabled() {
+		mux.HandleFunc("GET /api/v1/explain", s.explainRCA)
+	}
 	if s.setup != nil {
 		mux.Handle(SetupPrefix, s.setup)
 	}
@@ -99,7 +118,7 @@ func (s *Server) readOnly(next http.Handler) http.Handler {
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
-			writeError(w, http.StatusMethodNotAllowed, errors.New("Kurix Phase 1 is read-only"))
+			writeError(w, http.StatusMethodNotAllowed, errors.New("Kurix is read-only"))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -153,6 +172,8 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 		"connected": true,
 		"live":      s.live != nil,
 		"setup":     s.setup != nil,
+		"rca":       true,
+		"explain":   s.explain.Enabled(),
 	}
 	if u, ok := s.insp.(inspect.Unavailable); ok {
 		body["connected"] = false
@@ -276,4 +297,156 @@ func (s *Server) uiHandler() http.Handler {
 func noUI(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte("Kurix API is running. The web UI was not bundled into this build; run `make build` to include it, or use the API under /api/v1/.\n"))
+}
+
+// diagnoser returns the root-cause engine, or writes why there is none.
+func (s *Server) diagnoser(w http.ResponseWriter, ctx context.Context) (Diagnoser, bool) {
+	if d, ok := s.insp.(Diagnoser); ok {
+		return d, true
+	}
+	// Not connected: answer the same way the other views do.
+	if _, err := s.insp.Health(ctx); err != nil {
+		respond(w, s.log, func() (any, error) { return nil, err })
+		return nil, false
+	}
+	writeError(w, http.StatusNotImplemented, errors.New("root-cause analysis is not available"))
+	return nil, false
+}
+
+func targetOf(r *http.Request) (rca.Target, error) {
+	q := r.URL.Query()
+	t := rca.Target{Namespace: q.Get("namespace"), Name: q.Get("name")}
+	if k := q.Get("kind"); k != "" {
+		if t.Kind = rca.NormalizeKind(k); t.Kind == "" {
+			return t, errors.New("unknown kind " + strconv.Quote(k))
+		}
+	}
+	if t.Namespace == "" || t.Name == "" {
+		return t, errors.New("namespace and name are required")
+	}
+	return t, nil
+}
+
+func (s *Server) rca(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := s.ctx(r)
+	defer cancel()
+	t, err := targetOf(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	d, ok := s.diagnoser(w, ctx)
+	if !ok {
+		return
+	}
+	rep, err := d.Diagnose(ctx, t)
+	if errors.Is(err, rca.ErrNotFound) {
+		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	respond(w, s.log, func() (any, error) { return rep, err })
+}
+
+// report exports the health report (or one workload's RCA when a target
+// is given) as Markdown or PDF.
+func (s *Server) report(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*s.timeout)
+	defer cancel()
+	q := r.URL.Query()
+	format := q.Get("format")
+	if format == "" {
+		format = "md"
+	}
+	if format != "md" && format != "pdf" {
+		writeError(w, http.StatusBadRequest, errors.New("format must be md or pdf"))
+		return
+	}
+	d, ok := s.diagnoser(w, ctx)
+	if !ok {
+		return
+	}
+	var doc *report.Doc
+	name := "kurix-report"
+	if q.Get("name") != "" {
+		t, err := targetOf(r)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		rep, err := d.Diagnose(ctx, t)
+		if errors.Is(err, rca.ErrNotFound) {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		if err != nil {
+			respond(w, s.log, func() (any, error) { return nil, err })
+			return
+		}
+		doc = report.RCADoc(rep)
+		name = "kurix-rca-" + t.Namespace + "-" + t.Name
+	} else {
+		h, err := s.insp.Health(ctx)
+		if err != nil {
+			respond(w, s.log, func() (any, error) { return nil, err })
+			return
+		}
+		doc = report.HealthDoc(h, d.DiagnoseAll(ctx, h, 15))
+		if h.Context != "" {
+			name += "-" + h.Context
+		}
+	}
+	name = safeFilename(name + "-" + time.Now().UTC().Format("20060102-1504"))
+	var body []byte
+	ctype := "text/markdown; charset=utf-8"
+	if format == "pdf" {
+		var err error
+		if body, err = doc.PDF(); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		ctype = "application/pdf"
+	} else {
+		body = append(doc.Markdown(), '\n')
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "no-store")
+	disp := "attachment"
+	if q.Get("inline") == "1" {
+		disp = "inline"
+	}
+	w.Header().Set("Content-Disposition", disp+`; filename="`+name+"."+format+`"`)
+	_, _ = w.Write(body)
+}
+
+func safeFilename(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			b[i] = '-'
+		}
+	}
+	return string(b)
+}
+
+func (s *Server) explainRCA(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*s.timeout)
+	defer cancel()
+	t, err := targetOf(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	d, ok := s.diagnoser(w, ctx)
+	if !ok {
+		return
+	}
+	rep, err := d.Diagnose(ctx, t)
+	if err != nil {
+		respond(w, s.log, func() (any, error) { return nil, err })
+		return
+	}
+	text, err := s.explain.Explain(ctx, rep)
+	respond(w, s.log, func() (any, error) {
+		return map[string]string{"provider": s.explain.P.Name(), "markdown": text}, err
+	})
 }

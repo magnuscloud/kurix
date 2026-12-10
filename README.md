@@ -6,7 +6,7 @@ Kurix is a Kubernetes engineering accelerator. It connects to a cluster, assesse
 
 It is built for DevOps, SRE and platform engineering teams who today troubleshoot by running a dozen `kubectl` commands and stitching the results together by hand. Kurix runs those investigations for them, through a **web UI** and a **CLI** backed by the same Go engine.
 
-> **Status: Phase 1 (MVP).** Read-only cluster health, nodes, pods, deployments and events. Kurix does not modify your cluster.
+> **Status: Phase 2.** Read-only cluster health with live views, AWS SSO/EKS onboarding, and evidence-based root-cause analysis with Markdown/PDF reports. Kurix does not modify your cluster.
 
 ## Quick start
 
@@ -137,13 +137,38 @@ Two principles guide the design:
 | Phase | Focus | Deliverables | Status |
 |---|---|---|---|
 | **1 – MVP** | Visibility | Cluster health, nodes, pods, deployments, events with live updates (Web UI + CLI, read-only) | ✅ Done |
-| 1 – Onboarding | Access | AWS SSO sign-in, EKS cluster discovery, private clusters through a bastion | 🚧 In progress |
-| 2 – Diagnostics & RCA | Evidence and cause | CrashLoopBackOff, OOMKilled, Pending, image and probe failures, with log and event correlation; every finding carries its evidence and a probable root cause | Next |
-| 2 – "Explain this" | Early AI | AI summary of findings in plain language, grounded only in the collected evidence (pluggable LLM) | Next |
-| 2 – Reports | Sharing | Exportable PDF / Markdown cluster health and RCA report | Next |
+| 1 – Onboarding | Access | AWS SSO sign-in, EKS cluster discovery, private clusters through a bastion | ✅ Done |
+| 2 – Diagnostics & RCA | Evidence and cause | Logs, events, status, rollout diff and related objects; deterministic rules with confidence and cited evidence; suggested fixes | ✅ Done |
+| 2 – Reports | Sharing | Exportable PDF / Markdown cluster health and RCA report | ✅ Done |
+| 2 – "Explain this" | Early AI | AI summary grounded only in the RCA evidence bundle; the interface is in place, hidden until an AI endpoint is configured | Interface ready |
 | 3 – Assessments | Breadth | Networking and security assessments; multi-cluster view | Planned |
 | 4 – AI assistant | Assistance | Full natural-language troubleshooting assistant over the evidence | Planned |
 | 5 – Automation | Remediation | Approval-based remediation with an audit log | Planned |
+
+---
+
+## Root-cause analysis
+
+Open **Root cause** in the UI (or *Find root cause* on any failing workload), or run `kurix rca <namespace>/<workload>`. Kurix works in four steps, and every conclusion points back to real cluster data:
+
+1. **Detect.** The workload's pods and status show the symptom (CrashLoopBackOff, OOMKilled, ImagePullBackOff, Pending, ...).
+2. **Collect evidence.** The current and previous container logs, with the error lines picked out; the Warning events; pod and container status (exit codes, OOM, probe failures); the rollout history with a diff of what the latest revision changed (image, env vars, ConfigMap and Secret references, resources, probes); and related objects (Services and their endpoints, referenced ConfigMaps, the *names* of a Secret's keys, volume claims, the node, and any host the logs mention, looked up against the cluster's Services).
+3. **Match rules.** Deterministic rules test hypotheses against that evidence. For example: *the logs show `no such host` for `payments-db-v2`, no such Service exists, and the last rollout changed `DB_HOST` to it*, so the probable cause is a bad DB endpoint from the latest deploy (High confidence). Each cause cites the exact log lines, events or diff entries it rests on. If nothing matches, the verdict is **unknown**: Kurix does not guess.
+4. **Recommend.** Each cause carries suggested fixes, such as `kubectl rollout undo ... --to-revision=3`. They are text only; Kurix never runs them (approval-based remediation is Phase 5).
+
+Rules cover image pulls (bad tag, credentials, network, a tag changed by the rollout), missing ConfigMaps/Secrets/keys, OOMKilled (including a limit lowered by the rollout), scheduling (requests, selectors, taints, pod limits), volume claims, quota/admission, unreachable dependencies (DNS, missing Service, no ready endpoints, wrong port), application startup errors, exit codes 126/127/139, node problems and evictions, failing probes, and stuck rollouts.
+
+No AI is involved. **Explain this** is an optional extension point (`internal/explain`): a provider receives only the RCA evidence bundle, so it can restate the findings but not invent causes. The button stays hidden until an AI endpoint is configured; none is bundled.
+
+```bash
+kurix rca application-dev/payment-service          # table output with causes, evidence and fixes
+kurix rca analytics/job/ledger-reconcile-29071440   # <namespace>/<kind>/<name>
+kurix rca application-dev/payment-service -o md     # or -o json
+kurix report --format pdf --out kurix-report.pdf    # cluster health + RCA of every failing workload
+kurix report application-dev/payment-service        # one workload's RCA as Markdown
+```
+
+In `--demo` mode the sample cluster has a story for each rule family: a bad `DB_HOST` shipped in the latest rollout (`payment-service`), a halved memory limit (`notification-worker`), an image tag typo (`report-generator`), a renamed Secret key (`checkout-service`), a request no node fits (`spark-driver`), and a Job whose failure no rule explains (`ledger-reconcile-*`), which shows the *unknown* verdict.
 
 ---
 
@@ -235,11 +260,13 @@ kurix pods -n payments            # pods in one namespace (default: all)
 kurix pods --unhealthy            # only pods that need attention
 kurix deployments                 # availability per deployment
 kurix events -w --limit 20        # most recent Warning events
+kurix rca payments/checkout       # probable root cause, with evidence and fixes
+kurix report --format pdf --out report.pdf   # exportable health and RCA report
 kurix health -o json              # machine-readable output for any command
 kurix version
 ```
 
-Global flags: `--kubeconfig`, `--context`, `-o table|json`, `--timeout`, `--demo`.
+Global flags: `--kubeconfig`, `--context`, `-o table|json` (`rca` also takes `md`), `--timeout`, `--demo`.
 
 ### Live updates
 
@@ -258,6 +285,8 @@ All endpoints are `GET`. Any other method returns `405`, except the local setup 
 | `/api/v1/deployments?namespace=` | Deployments |
 | `/api/v1/events?namespace=&type=Warning&limit=` | Events, newest first |
 | `/api/v1/watch` | Live change stream (Server-Sent Events): which kinds changed, no cluster data |
+| `/api/v1/rca?namespace=&kind=&name=` | Root-cause analysis of one workload (`kind` optional) |
+| `/api/v1/report?format=md\|pdf[&namespace=&kind=&name=]` | Download the health report with RCAs, or one workload's RCA |
 | `/healthz` | Liveness |
 
 The **setup API** (`/api/v1/setup/...`: AWS sign-in, discovery, writing kubeconfig, switching context) is mounted only when Kurix listens on a loopback address. It accepts requests only with a loopback `Host`, and its `POST`s need an `X-Kurix-Request: 1` header and a JSON body, which other websites cannot send. It writes Kurix's own files on your machine, never to a cluster.
@@ -271,7 +300,7 @@ kubectl apply -f deploy/kubernetes/kurix.yaml
 kubectl -n kurix port-forward svc/kurix 8080:80
 ```
 
-The bundled ClusterRole grants only `get`, `list` and `watch`.
+The bundled ClusterRole grants only `get`, `list` and `watch` (plus `get` on `pods/log` for root-cause analysis). It does not grant access to Secrets; see the comment in the manifest.
 
 ### Develop
 
@@ -286,7 +315,8 @@ make lint
 
 ## Security model
 
-- **Read-only by construction in Phase 1.** The engine issues only GET/LIST calls; the HTTP server rejects all non-GET methods; the in-cluster role has no write verbs.
+- **Read-only by construction.** The engine issues only GET/LIST calls (and reads logs); the HTTP server rejects all non-GET methods; the in-cluster role has no write verbs. RCA fixes are suggestions only.
+- **Secret values never leave the cluster.** Root-cause analysis lists only the *names* of a Secret's keys; env vars from Secrets appear as references, and values whose names look sensitive (passwords, tokens) or URLs with credentials are masked even when they come from a ConfigMap or plain env.
 - **Bounded by your RBAC.** Kurix acts with the identity in your kubeconfig (or its service account), so it can never see more than you can.
 - **Local by default.** `kurix serve` binds to `127.0.0.1`. Expose it deliberately, behind your own authentication, if you need to. The AWS setup API is only offered on loopback addresses.
 - **No stored secrets.** AWS access uses short-lived SSO role credentials held in memory and EKS tokens from `aws eks get-token`; the only secret on disk is the SSO token in the AWS CLI's own cache. Nothing secret is ever written to the repository.
@@ -301,6 +331,9 @@ cmd/kurix/           CLI entrypoint
 internal/cli/        Cobra commands and table output
 internal/api/        Read-only HTTP API and UI serving
 internal/inspect/    Engine: reads cluster state and classifies health
+internal/rca/        Root-cause analysis: evidence collection, rule engine, suggested fixes
+internal/report/     Markdown and PDF health/RCA reports
+internal/explain/    Optional "Explain this" provider interface (none bundled)
 internal/kube/       client-go configuration (kubeconfig / in-cluster)
 internal/onboard/    AWS SSO sign-in, account/role listing, EKS and bastion discovery, kubeconfig and SSM tunnels
 internal/connect/    Current connection: context switching and tunnels

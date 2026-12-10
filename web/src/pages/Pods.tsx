@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { Fragment, useState } from "react";
 import {
   NamespaceSelect,
@@ -6,7 +7,7 @@ import {
 } from "../components/Filters";
 import { Empty, Page } from "../components/Page";
 import { StatusBadge } from "../components/StatusBadge";
-import { api } from "../lib/api";
+import { api, rcaPath } from "../lib/api";
 import { age, matches } from "../lib/format";
 import { useApi } from "../lib/useApi";
 import { useChanged } from "../lib/useChanged";
@@ -108,6 +109,13 @@ export function Pods() {
                               <span className="muted">Pod IP</span>{" "}
                               {p.podIP || "-"}
                             </div>
+                            {p.status !== "Healthy" && (
+                              <div>
+                                <Link className="btn btn-small btn-primary" to={rcaPath({ kind: "Pod", namespace: p.namespace, name: p.name })}>
+                                  Find root cause
+                                </Link>
+                              </div>
+                            )}
                           </div>
                           <table className="inner">
                             <thead>

@@ -38,6 +38,11 @@ const NAV: {
     prefetch: (ns) => void api.deployments(ns).catch(ignore),
   },
   { to: "/events", label: "Events", prefetch: () => {} },
+  {
+    to: "/rca",
+    label: "Root cause",
+    prefetch: () => void api.health().catch(ignore),
+  },
 ];
 
 export function Layout() {

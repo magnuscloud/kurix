@@ -129,6 +129,10 @@ export interface Info {
   /** True when the local setup API (AWS sign-in, discovery) is available. */
   setup?: boolean;
   context?: string;
+  /** Root-cause analysis is available. */
+  rca?: boolean;
+  /** "Explain this" (an AI summary) is configured. Hidden when false. */
+  explain?: boolean;
 }
 
 // ---- Setup: AWS SSO and EKS discovery -------------------------------------
@@ -296,4 +300,118 @@ export interface ContextInfo {
   region?: string;
   bastion?: string;
   active: boolean;
+}
+
+// ---- Root-cause analysis ---------------------------------------------------
+
+export interface RCATarget {
+  kind: string;
+  namespace: string;
+  name: string;
+}
+
+export type Confidence = "High" | "Medium" | "Low";
+
+export interface Citation {
+  /** log, previous-log, event, status, rollout or related */
+  source: string;
+  ref: string;
+  text: string;
+}
+
+export interface Fix {
+  title: string;
+  detail?: string;
+  command?: string;
+}
+
+export interface Cause {
+  id: string;
+  title: string;
+  category: string;
+  confidence: Confidence;
+  explanation: string;
+  citations: Citation[] | null;
+  fixes: Fix[] | null;
+}
+
+export interface LogLine {
+  n: number;
+  text: string;
+  repeat?: number;
+}
+
+export interface ContainerLog {
+  container: string;
+  previous: boolean;
+  lines: number;
+  errorLines: LogLine[];
+  tail: string[];
+  error?: string;
+}
+
+export interface PodEvidence {
+  pod: PodInfo;
+  logs: ContainerLog[];
+  resources?: {
+    container: string;
+    cpuRequest?: string;
+    memoryRequest?: string;
+    cpuLimit?: string;
+    memoryLimit?: string;
+  }[];
+}
+
+export interface Revision {
+  number: number;
+  name: string;
+  createdAt: string;
+  images: string[];
+  replicas: number;
+  ready: number;
+  changeCause?: string;
+}
+
+export interface Change {
+  field: string;
+  container?: string;
+  key?: string;
+  from: string;
+  to: string;
+}
+
+export interface Rollout {
+  current: Revision;
+  previous?: Revision;
+  history: Revision[];
+  changes: Change[] | null;
+}
+
+export interface Related {
+  services?: { name: string; namespace: string; ports: string; ready: number; notReady: number; selects: boolean }[];
+  configMaps?: { name: string; exists: boolean; keys?: string[]; missingKeys?: string[]; updatedAt?: string }[];
+  secrets?: { name: string; exists: boolean; readable: boolean; keys?: string[]; missingKeys?: string[] }[];
+  claims?: { name: string; phase: string; storageClass?: string; volume?: string }[];
+  nodes?: NodeInfo[];
+  hosts?: { host: string; port?: string; inCluster: boolean; service?: string; exists: boolean; ready: number }[];
+}
+
+export interface RCAReport {
+  target: RCATarget;
+  context?: string;
+  generatedAt: string;
+  status: Status;
+  symptoms: string[];
+  verdict: "healthy" | "found" | "unknown";
+  summary: string;
+  causes: Cause[];
+  evidence: {
+    workload?: { desired: number; ready: number; updated: number; available: number; conditions?: string[] };
+    pods: PodEvidence[];
+    events: EventInfo[];
+    rollout?: Rollout;
+    related: Related;
+  };
+  checked: string[];
+  notes?: string[];
 }

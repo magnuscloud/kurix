@@ -11,6 +11,8 @@ import type {
   LoginJob,
   NodeInfo,
   PodInfo,
+  RCAReport,
+  RCATarget,
   Selection,
   SetupStatus,
   SSOConfig,
@@ -104,7 +106,37 @@ export const api = {
       { namespace: opts.namespace, type: opts.warningsOnly ? "Warning" : undefined, limit: opts.limit },
       signal,
     ),
+  rca: (t: RCATarget, signal?: AbortSignal) =>
+    get<RCAReport>("/rca", { namespace: t.namespace, kind: t.kind, name: t.name }, signal),
+  explain: (t: RCATarget, signal?: AbortSignal) =>
+    get<{ provider: string; markdown: string }>("/explain", { namespace: t.namespace, kind: t.kind, name: t.name }, signal),
 };
+
+/** URL that downloads a report: the cluster's, or one workload's RCA. */
+export function reportURL(format: "md" | "pdf", t?: RCATarget): string {
+  const qs = new URLSearchParams({ format });
+  if (t) {
+    qs.set("namespace", t.namespace);
+    qs.set("kind", t.kind);
+    qs.set("name", t.name);
+  }
+  return `${BASE}/report?${qs}`;
+}
+
+/** Kinds Kurix can diagnose. */
+export const DIAGNOSABLE = ["Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod"];
+
+/** The RCA page for a workload. */
+export function rcaPath(t: RCATarget): string {
+  return `/rca/${encodeURIComponent(t.namespace)}/${encodeURIComponent(t.kind)}/${encodeURIComponent(t.name)}`;
+}
+
+/** The RCA target of a health finding ("ns/name"), if it can be diagnosed. */
+export function findingTarget(f: { kind: string; name: string }): RCATarget | undefined {
+  const i = f.name.indexOf("/");
+  if (i < 0 || !DIAGNOSABLE.includes(f.kind)) return undefined;
+  return { kind: f.kind, namespace: f.name.slice(0, i), name: f.name.slice(i + 1) };
+}
 
 /** Local onboarding API: AWS SSO sign-in, EKS discovery, contexts. */
 export const setup = {

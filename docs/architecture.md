@@ -1,6 +1,6 @@
 # Kurix architecture
 
-This document describes how the Phase 1 code is organised and the decisions that later phases build on.
+This document describes how the code is organised and the decisions that later phases build on.
 
 ## One engine, two interfaces
 
@@ -24,7 +24,18 @@ Every resource gets a `Status`: `Healthy`, `Warning`, `Critical` or `Unknown`.
 
 A namespace takes the worst status of its pods and deployments; the cluster takes the worst of all findings.
 
-`Finding` is intentionally the seed of the Phase 2 diagnostics model: Phase 2 rules will emit findings with evidence (events, log excerpts, spec fields) attached, and Phase 3 will correlate them into an RCA report.
+Each `Finding` carries its Warning events as evidence. Findings about workloads (Deployment, StatefulSet, DaemonSet, Job, CronJob, Pod) link to a root-cause analysis.
+
+## Root-cause analysis (`internal/rca`)
+
+`rca.Diagnose` resolves a target (with no kind it tries Deployment, StatefulSet, DaemonSet, CronJob, Job, Pod), then:
+
+1. **Detect**: classifies the workload's pods with the same `inspect` converters as the health view, and reads the controller's status (available replicas, `ProgressDeadlineExceeded`, Job failure).
+2. **Collect** (`collect.go`, `diagnose.go`): logs of up to three failing pods, current and previous run, reduced to de-duplicated error lines plus a tail (`logs.go`); events for the workload, its ReplicaSets, pods, claims and nodes; the rollout history from ReplicaSets (Deployments) or ControllerRevisions (StatefulSets, DaemonSets) with a pod template diff (`diff.go`); and related objects. Secrets are read for key names only and the data is dropped at once; values with sensitive names and URL credentials are masked everywhere. A permission error becomes a note, never a failure.
+3. **Match** (`rules.go`): an ordered list of rules over a flattened `facts` view. Each returns causes with a confidence (High when the evidence states the cause or two independent sources agree, Medium for one clear signal, Low for a correlation), citations of the form *source / ref / text*, and fixes. Later rules see earlier causes, so a failing probe or a stuck rollout is demoted or dropped when a certain cause already explains it. No match means the verdict `unknown`.
+4. **Recommend**: fixes are text (`kubectl` commands for the operator to review). Nothing is executed.
+
+`rca.Engine` wraps an `*inspect.Inspector` so the demo cluster and the CLI can diagnose directly; `connect.Manager` exposes the same `Diagnose` for the active context. `internal/report` turns health and RCA reports into one document model rendered as Markdown or PDF (go-pdf/fpdf, no external tools). `internal/explain` is the optional AI hook: a provider receives only the report JSON and fixed instructions to stay within it; the API route and the UI button exist only when a provider is configured.
 
 ## API (`internal/api`)
 
@@ -56,7 +67,7 @@ All of these are interfaces over the AWS SDK, so the tests run against fakes; no
 
 ## Demo mode (`internal/demo`)
 
-`--demo` swaps the real clientset for client-go's fake clientset seeded with a synthetic cluster that exhibits common failures (CrashLoopBackOff, OOMKilled, ImagePullBackOff, Unschedulable, node pressure, NotReady node). It supports offline demos, UI development and smoke tests. All demo data is labelled as synthetic.
+`--demo` swaps the real clientset for client-go's fake clientset seeded with a synthetic cluster that exhibits common failures (CrashLoopBackOff, OOMKilled, ImagePullBackOff, Unschedulable, CreateContainerConfigError, a failed Job, node pressure, NotReady node). Each failing Deployment has a rollout history and synthetic container logs (`scenarios.go`), so every RCA rule family has a story; the Job shows the `unknown` verdict. It supports offline demos, UI development and smoke tests. All demo data is labelled as synthetic.
 
 ## Web UI (`web/`)
 
@@ -66,8 +77,8 @@ React 19 + TypeScript built with Vite. No component library: a small set of comp
 
 | Phase | Where it plugs in |
 |---|---|
-| 2 – Diagnostics | New `internal/diagnose` package: rules that take inspector output plus extra reads (pod logs, ReplicaSets, probes) and emit evidence-backed findings. |
-| 3 – RCA | `internal/rca`: correlates findings, events, rollout history and logs into a report per workload. |
-| 4 – Advanced | Additional rule sets (networking, security, configuration) on the same rule interface. |
-| 5 – AI | A provider interface for LLMs that receives only collected evidence and returns an explanation with citations to that evidence. |
-| 6 – Remediation | `internal/remediate` with a separate opt-in RBAC role, an approval queue, dry-run previews and an audit log. |
+| 2 – Diagnostics & RCA | Done: `internal/rca`, `internal/report`. New failure modes are new entries in `rules`. |
+| 2 – "Explain this" | Register an `explain.Provider` (Bedrock, Azure OpenAI, Anthropic, local model); the UI button appears when `/api/v1/info` reports `explain: true`. |
+| 3 – Assessments | Networking and security rule sets on the same rule interface; multi-cluster view over `connect.Manager`. |
+| 4 – AI assistant | Natural-language questions answered over the same evidence bundles. |
+| 5 – Remediation | `internal/remediate` with a separate opt-in RBAC role, an approval queue, dry-run previews and an audit log. The RCA `Fix` entries become proposed actions. |

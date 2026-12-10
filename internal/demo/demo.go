@@ -62,6 +62,7 @@ func objects(now time.Time) []runtime.Object {
 		{"platform", "ingress-nginx-controller", "registry.k8s.io/ingress-nginx/controller:v1.11.3", 2, ""},
 		{"platform", "report-generator", "example.com/report-generator:latset", 1, "ImagePullBackOff"},
 		{"analytics", "spark-driver", "example.com/spark:3.5.1", 1, "Pending"},
+		{"application-dev", "checkout-service", "example.com/checkout-service:1.2.0", 1, "CreateContainerConfigError"},
 	}
 	workers := []string{"ip-10-0-2-21", "ip-10-0-2-22"}
 	for ai, a := range apps {
@@ -72,20 +73,47 @@ func objects(now time.Time) []runtime.Object {
 				available = a.replicas - 1
 			}
 		}
-		objs = append(objs, deployment(a.ns, a.name, a.image, a.replicas, available, ago(time.Duration(5+ai)*day)))
+		d := deployment(a.ns, a.name, a.image, a.replicas, available, ago(time.Duration(5+ai)*day))
+		rsName := fmt.Sprintf("%s-7d9f8c%d", a.name, ai)
+		sc := scenarios[a.name]
+		if sc.change != nil {
+			sc.change(&d.Spec.Template.Spec)
+		}
+		rev := int64(1)
+		if sc.revision > 0 {
+			rev = sc.revision
+		}
+		d.Annotations = map[string]string{"deployment.kubernetes.io/revision": fmt.Sprint(rev)}
+		objs = append(objs, d, replicaSet(d, rsName, rev, a.replicas, available, ago(time.Duration(2+ai)*time.Hour)))
+		if sc.change != nil {
+			// The revision before the change, scaled down by the rollout.
+			prev := deployment(a.ns, a.name, a.image, a.replicas, a.replicas, d.CreationTimestamp)
+			if sc.previous != nil {
+				sc.previous(&prev.Spec.Template.Spec)
+			}
+			objs = append(objs, replicaSet(prev, fmt.Sprintf("%s-5c4b7a%d", a.name, ai), rev-1, 0, 0, ago(3*day)))
+		}
+		objs = append(objs, service(a.ns, a.name, available))
 		for i := int32(0); i < a.replicas; i++ {
 			name := fmt.Sprintf("%s-7d9f8c%d-%c%c%c%c%c", a.name, ai, 'a'+rune(i), 'k', 'x', 'p', 'q'+rune(ai%5))
 			fail := ""
 			if a.failure != "" && i == 0 {
 				fail = a.failure
 			}
-			objs = append(objs, pod(a.ns, name, a.name, a.image, workers[(ai+int(i))%len(workers)], fail, ago(time.Duration(2+ai)*time.Hour)))
+			p := pod(a.ns, name, a.name, a.image, workers[(ai+int(i))%len(workers)], fail, ago(time.Duration(2+ai)*time.Hour))
+			p.Spec = *d.Spec.Template.Spec.DeepCopy()
+			if fail != "Pending" {
+				p.Spec.NodeName = workers[(ai+int(i))%len(workers)]
+			}
+			p.Labels = map[string]string{"app": a.name}
+			objs = append(objs, p)
 			if fail != "" {
 				objs = append(objs, failureEvents(a.ns, name, a.image, fail, now)...)
 			}
 		}
 	}
 
+	objs = append(objs, extraObjects(now)...)
 	objs = append(objs,
 		event("kube-system", "node-ip-10-0-3-31", "Node", "ip-10-0-3-31", corev1.EventTypeWarning, "NodeNotReady",
 			"Node ip-10-0-3-31 status is now: NodeNotReady", "node-controller", 3, now.Add(-14*time.Minute)),
@@ -137,8 +165,12 @@ func deployment(ns, name, image string, replicas, available int32, created metav
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, CreationTimestamp: created},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": name}},
 			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RollingUpdateDeploymentStrategyType},
-			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: name, Image: image}}}},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": name}},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: name, Image: image}}},
+			},
 		},
 		Status: appsv1.DeploymentStatus{
 			Replicas: replicas, UpdatedReplicas: replicas, ReadyReplicas: available, AvailableReplicas: available,
@@ -178,6 +210,11 @@ func pod(ns, name, app, image, nodeName, failure string, created metav1.Time) *c
 		p.Status.Phase = corev1.PodPending
 		cs.Ready = false
 		cs.State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}
+	case "CreateContainerConfigError":
+		p.Status.Phase = corev1.PodPending
+		cs.Ready = false
+		cs.State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError",
+			Message: "couldn't find key password in Secret application-dev/checkout-db"}}
 	case "Pending":
 		p.Spec.NodeName = ""
 		p.Status = corev1.PodStatus{Phase: corev1.PodPending, Conditions: []corev1.PodCondition{{
@@ -201,6 +238,9 @@ func failureEvents(ns, podName, image, failure string, now time.Time) []runtime.
 	case "ImagePullBackOff":
 		return []runtime.Object{event(ns, podName+".pull", "Pod", podName, corev1.EventTypeWarning, "Failed",
 			fmt.Sprintf("Failed to pull image %q: manifest unknown", image), "kubelet", 33, now.Add(-2*time.Minute))}
+	case "CreateContainerConfigError":
+		return []runtime.Object{event(ns, podName+".config", "Pod", podName, corev1.EventTypeWarning, "Failed",
+			"Error: couldn't find key password in Secret application-dev/checkout-db", "kubelet", 17, now.Add(-90*time.Second))}
 	case "Pending":
 		return []runtime.Object{event(ns, podName+".sched", "Pod", podName, corev1.EventTypeWarning, "FailedScheduling",
 			"0/4 nodes are available: 1 node(s) were not ready, 3 Insufficient memory.", "default-scheduler", 12, now.Add(-30*time.Second))}

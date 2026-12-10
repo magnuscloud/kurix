@@ -18,9 +18,11 @@ import (
 	"github.com/magnuscloud/kurix/internal/api"
 	"github.com/magnuscloud/kurix/internal/connect"
 	"github.com/magnuscloud/kurix/internal/demo"
+	"github.com/magnuscloud/kurix/internal/explain"
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/live"
 	"github.com/magnuscloud/kurix/internal/onboard"
+	"github.com/magnuscloud/kurix/internal/rca"
 	"github.com/magnuscloud/kurix/internal/setupapi"
 	"github.com/magnuscloud/kurix/web"
 )
@@ -69,7 +71,7 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 			hub := live.New(log)
 			if g.demo {
 				c := demoClient()
-				engine = inspect.New(c.Clientset, c.ContextName, c.Host)
+				engine = rca.Engine{Inspector: inspect.New(c.Clientset, c.ContextName, c.Host).WithLogs(demo.Logs)}
 				hub.Watch(ctx, c.Clientset)
 				go demo.Simulate(ctx, c.Clientset)
 			} else {
@@ -100,6 +102,10 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 					svc.BaseCtx = ctx
 					opts = append(opts, api.WithSetup(svc.Handler()))
 				}
+			}
+			// "Explain this" stays off unless an AI endpoint is configured.
+			if e := explain.FromEnv(); e.Enabled() {
+				opts = append(opts, api.WithExplainer(e))
 			}
 			server := api.NewServer(engine, web.FS(), log, opts...).WithLive(hub)
 			srv := &http.Server{

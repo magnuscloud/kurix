@@ -1,4 +1,4 @@
-# Kurix Phase 1 in-cluster deployment.
+# Kurix in-cluster deployment.
 #
 # The ClusterRole grants only get/list/watch on the resources Kurix reads.
 # It intentionally contains no write verbs: future remediation features will
@@ -22,11 +22,25 @@ metadata:
   name: kurix-readonly
 rules:
   - apiGroups: [""]
-    resources: ["nodes", "pods", "events", "namespaces"]
+    resources: ["nodes", "pods", "events", "namespaces", "services", "configmaps", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch"]
+  # Root-cause analysis reads container logs (current and previous run).
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
   - apiGroups: ["apps"]
-    resources: ["deployments", "replicasets"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets", "controllerrevisions"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  # Secrets are deliberately not granted. With "get" on secrets, RCA also
+  # checks that referenced Secret keys exist; it only ever reports key
+  # names, never values. Without it, a missing key is still found from the
+  # kubelet's CreateContainerConfigError message.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

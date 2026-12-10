@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { Empty, Page } from "../components/Page";
 import { StatusBadge } from "../components/StatusBadge";
-import { api } from "../lib/api";
+import { api, findingTarget, rcaPath, reportURL } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useChanged } from "../lib/useChanged";
 
@@ -58,6 +58,16 @@ export function Overview() {
       error={error}
       refreshedAt={refreshedAt}
       onRefresh={reload}
+      actions={
+        <>
+          <a className="btn" href={reportURL("md")} download>
+            Export Markdown
+          </a>
+          <a className="btn" href={reportURL("pdf")} download>
+            Export PDF
+          </a>
+        </>
+      }
     >
       {h && (
         <>
@@ -164,6 +174,16 @@ export function Overview() {
                         </td>
                         <td>
                           <span className="muted">{f.kind}</span> {f.name}
+                          {(() => {
+                            const t = findingTarget(f);
+                            return t ? (
+                              <div>
+                                <Link className="diag-link" to={rcaPath(t)}>
+                                  Find root cause →
+                                </Link>
+                              </div>
+                            ) : null;
+                          })()}
                         </td>
                         <td>
                           {f.message}

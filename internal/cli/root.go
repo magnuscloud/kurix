@@ -51,6 +51,8 @@ Phase 1 is strictly read-only: Kurix never modifies your cluster.`,
 		newPodsCommand(g),
 		newDeploymentsCommand(g),
 		newEventsCommand(g),
+		newRCACommand(g),
+		newReportCommand(g),
 		newServeCommand(g),
 		newAWSCommand(g),
 		newContextsCommand(g),
@@ -75,7 +77,7 @@ func demoClient() *kube.Client {
 func (g *globalOptions) inspector() (*inspect.Inspector, error) {
 	if g.demo {
 		c := demoClient()
-		return inspect.New(c.Clientset, c.ContextName, c.Host), nil
+		return inspect.New(c.Clientset, c.ContextName, c.Host).WithLogs(demo.Logs), nil
 	}
 	paths, err := onboard.DefaultPaths()
 	if err != nil {

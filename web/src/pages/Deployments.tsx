@@ -1,8 +1,9 @@
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import { NamespaceSelect, SearchBox, useNamespace } from "../components/Filters";
 import { Empty, Page } from "../components/Page";
 import { StatusBadge } from "../components/StatusBadge";
-import { api } from "../lib/api";
+import { api, rcaPath } from "../lib/api";
 import { age, matches } from "../lib/format";
 import { useApi } from "../lib/useApi";
 import { useChanged } from "../lib/useChanged";
@@ -61,7 +62,16 @@ export function Deployments() {
                   <td className="num">{d.upToDate}</td>
                   <td className="num">{d.available}</td>
                   <td className="mono small">{d.images.join(", ")}</td>
-                  <td className="small">{d.message || <span className="muted">-</span>}</td>
+                  <td className="small">
+                    {d.message || <span className="muted">-</span>}
+                    {d.status !== "Healthy" && (
+                      <div>
+                        <Link className="diag-link" to={rcaPath({ kind: "Deployment", namespace: d.namespace, name: d.name })}>
+                          Find root cause →
+                        </Link>
+                      </div>
+                    )}
+                  </td>
                   <td className="num">{age(d.createdAt)}</td>
                 </tr>
               ))}

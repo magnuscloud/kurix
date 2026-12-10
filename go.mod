@@ -9,6 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sso v1.39.9
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.9
 	github.com/aws/smithy-go v1.29.0
+	github.com/go-pdf/fpdf v0.9.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/sys v0.21.0
 	k8s.io/api v0.31.3

@@ -17,6 +17,7 @@ import (
 	"github.com/magnuscloud/kurix/internal/kube"
 	"github.com/magnuscloud/kurix/internal/live"
 	"github.com/magnuscloud/kurix/internal/onboard"
+	"github.com/magnuscloud/kurix/internal/rca"
 )
 
 // Manager holds the current connection. It implements the API's Inspector
@@ -425,4 +426,23 @@ func (m *Manager) Events(ctx context.Context, f inspect.EventFilter) ([]inspect.
 		return nil, err
 	}
 	return in.Events(ctx, f)
+}
+
+// Diagnose finds the probable root cause of a failing workload on the
+// current cluster (read-only).
+func (m *Manager) Diagnose(ctx context.Context, t rca.Target) (*rca.Report, error) {
+	in, err := m.Current()
+	if err != nil {
+		return nil, err
+	}
+	return rca.Engine{Inspector: in}.Diagnose(ctx, t)
+}
+
+// DiagnoseAll diagnoses the workloads behind the health findings.
+func (m *Manager) DiagnoseAll(ctx context.Context, h *inspect.ClusterHealth, max int) []*rca.Report {
+	in, err := m.Current()
+	if err != nil {
+		return nil
+	}
+	return rca.Engine{Inspector: in}.DiagnoseAll(ctx, h, max)
 }
