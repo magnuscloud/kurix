@@ -11,6 +11,8 @@ import type {
   DeploymentInfo,
   EventInfo,
   Info,
+  NamespaceDetail,
+  NamespaceInfo,
   Inventory,
   LoginJob,
   NodeInfo,
@@ -158,6 +160,10 @@ export const api = {
   nodes: (signal?: AbortSignal) => get<NodeInfo[]>("/nodes", {}, signal),
   pods: (namespace?: string, signal?: AbortSignal) =>
     get<PodInfo[]>("/pods", { namespace }, signal),
+  namespaces: (signal?: AbortSignal) =>
+    get<NamespaceInfo[]>("/namespaces", {}, signal),
+  namespace: (name: string, signal?: AbortSignal) =>
+    get<NamespaceDetail>(`/namespaces/${encodeURIComponent(name)}`, {}, signal),
   deployments: (namespace?: string, signal?: AbortSignal) =>
     get<DeploymentInfo[]>("/deployments", { namespace }, signal),
   events: (
@@ -313,7 +319,7 @@ export const setup = {
 
 /**
  * Loads every page's data in the background once a cluster is connected, so
- * the first visit to Overview, Nodes, Pods, Deployments, Events, Root cause,
+ * the first visit to Overview, Nodes, Namespaces, Pods, Deployments, Events, Root cause,
  * Networking, Security and Clusters is instant. All of it is read-only.
  */
 export function prefetchViews(namespace?: string) {
@@ -325,6 +331,7 @@ export function prefetchViews(namespace?: string) {
     warm("/pods", { namespace }),
     warm("/deployments", { namespace }),
     warm("/events", { namespace, type: "Warning", limit: 500 }),
+    warm("/namespaces"),
   ];
   for (const p of quick) p.catch(ignore);
   Promise.allSettled(quick).then(() => {

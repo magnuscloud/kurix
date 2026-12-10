@@ -137,6 +137,8 @@ export interface Info {
   assess?: boolean;
   /** The multi-cluster view is available. */
   clusters?: boolean;
+  /** The Namespaces view is available. */
+  namespaces?: boolean;
 }
 
 // ---- Setup: AWS SSO and EKS discovery -------------------------------------
@@ -568,4 +570,72 @@ export interface SavedCluster {
 export interface ClusterList {
   saved: SavedCluster[];
   available: SavedCluster[];
+}
+
+// ---- Namespaces -------------------------------------------------------------
+
+export interface NamespaceInfo {
+  name: string;
+  phase: string;
+  status: Status;
+  createdAt: string;
+  pods: number;
+  runningPods: number;
+  unhealthyPods: number;
+  workloads: number;
+  unhealthyWorkloads: number;
+  services: number;
+  warningEvents: number;
+  /** Health findings in this namespace. */
+  findings: number;
+}
+
+export interface WorkloadInfo {
+  kind: string;
+  name: string;
+  status: Status;
+  ready: string;
+  images: string[];
+  message?: string;
+  createdAt: string;
+}
+
+export interface ServiceInfo {
+  name: string;
+  type: string;
+  clusterIP: string;
+  ports: string[];
+  selector?: string;
+  readyEndpoints: number;
+  notReadyEndpoints: number;
+  createdAt: string;
+}
+
+export interface QuotaInfo {
+  name: string;
+  status: Status;
+  usage: { resource: string; used: string; hard: string; percent: number }[];
+}
+
+export interface LimitRangeInfo {
+  name: string;
+  limits: {
+    type: string;
+    default?: string;
+    defaultRequest?: string;
+    min?: string;
+    max?: string;
+  }[];
+}
+
+export interface NamespaceDetail extends NamespaceInfo {
+  labels?: Record<string, string>;
+  workloadList: WorkloadInfo[];
+  podList: PodInfo[];
+  serviceList: ServiceInfo[];
+  events: EventInfo[];
+  quotas: QuotaInfo[];
+  limitRanges: LimitRangeInfo[];
+  findingList: Finding[];
+  unreadable?: string[];
 }

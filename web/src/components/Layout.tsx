@@ -16,13 +16,19 @@ const NAV: {
   end?: boolean;
   prefetch: (ns?: string) => void;
   /** Shown only when the engine offers it (see /api/v1/info). */
-  needs?: "assess" | "clusters";
+  needs?: "assess" | "clusters" | "namespaces";
 }[] = [
   {
     to: "/",
     label: "Overview",
     end: true,
     prefetch: () => void api.health().catch(ignore),
+  },
+  {
+    to: "/namespaces",
+    label: "Namespaces",
+    needs: "namespaces",
+    prefetch: () => void api.namespaces().catch(ignore),
   },
   {
     to: "/nodes",

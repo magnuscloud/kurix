@@ -267,3 +267,4 @@ details.checks[open] > summary h2::before { content: "▾ "; }
 .sev-high { color: var(--critical); font-weight: 600; }
 .sev-medium { color: var(--warning); font-weight: 600; }
 td.mono { white-space: nowrap; }
+.chip { background: var(--unknown-bg); border-radius: 4px; padding: 1px 6px; margin-right: 4px; font-size: 12px; }

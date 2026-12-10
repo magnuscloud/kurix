@@ -443,6 +443,24 @@ func (m *Manager) Events(ctx context.Context, f inspect.EventFilter) ([]inspect.
 	return in.Events(ctx, f)
 }
 
+// Namespaces lists the current cluster's namespaces (read-only).
+func (m *Manager) Namespaces(ctx context.Context) ([]inspect.NamespaceInfo, error) {
+	in, err := m.Current()
+	if err != nil {
+		return nil, err
+	}
+	return in.Namespaces(ctx)
+}
+
+// Namespace describes one namespace of the current cluster (read-only).
+func (m *Manager) Namespace(ctx context.Context, name string) (*inspect.NamespaceDetail, error) {
+	in, err := m.Current()
+	if err != nil {
+		return nil, err
+	}
+	return in.Namespace(ctx, name)
+}
+
 // Diagnose finds the probable root cause of a failing workload on the
 // current cluster (read-only).
 func (m *Manager) Diagnose(ctx context.Context, t rca.Target) (*rca.Report, error) {

@@ -56,6 +56,13 @@ type Assessor interface {
 	Assess(ctx context.Context, o assess.Options) (*assess.Report, error)
 }
 
+// NamespaceViewer lists namespaces and describes one (read-only). The
+// cluster connection manager and inspect.Inspector implement it.
+type NamespaceViewer interface {
+	Namespaces(ctx context.Context) ([]inspect.NamespaceInfo, error)
+	Namespace(ctx context.Context, name string) (*inspect.NamespaceDetail, error)
+}
+
 // Fleet summarises every cluster Kurix can reach.
 type Fleet interface {
 	Fleet(ctx context.Context, scan bool) (*fleet.Overview, error)
@@ -101,6 +108,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/pods", s.pods)
 	mux.HandleFunc("GET /api/v1/deployments", s.deployments)
 	mux.HandleFunc("GET /api/v1/events", s.events)
+	mux.HandleFunc("GET /api/v1/namespaces", s.namespaces)
+	mux.HandleFunc("GET /api/v1/namespaces/{name}", s.namespace)
 	mux.HandleFunc("GET /api/v1/watch", s.watch)
 	mux.HandleFunc("GET /api/v1/rca", s.rca)
 	mux.HandleFunc("GET /api/v1/report", s.report)
@@ -191,6 +200,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	}
 	_, body["assess"] = s.insp.(Assessor)
 	_, body["clusters"] = s.insp.(Fleet)
+	_, body["namespaces"] = s.insp.(NamespaceViewer)
 	if u, ok := s.insp.(inspect.Unavailable); ok {
 		body["connected"] = false
 		body["connectionError"] = u.Reason.Error()
@@ -554,4 +564,45 @@ func (s *Server) clusters(w http.ResponseWriter, r *http.Request) {
 	}
 	scan := r.URL.Query().Get("scan") == "1"
 	respond(w, s.log, func() (any, error) { return f.Fleet(ctx, scan) })
+}
+
+// namespaceViewer returns the namespace views, or writes why there are none.
+func (s *Server) namespaceViewer(w http.ResponseWriter, ctx context.Context) (NamespaceViewer, bool) {
+	if v, ok := s.insp.(NamespaceViewer); ok {
+		return v, true
+	}
+	if _, err := s.insp.Health(ctx); err != nil {
+		respond(w, s.log, func() (any, error) { return nil, err })
+		return nil, false
+	}
+	writeError(w, http.StatusNotImplemented, errors.New("the namespace view is not available"))
+	return nil, false
+}
+
+// namespaces lists every namespace with its health and counts.
+func (s *Server) namespaces(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := s.ctx(r)
+	defer cancel()
+	v, ok := s.namespaceViewer(w, ctx)
+	if !ok {
+		return
+	}
+	respond(w, s.log, func() (any, error) { return v.Namespaces(ctx) })
+}
+
+// namespace describes one namespace: workloads, pods, services, events,
+// quotas, limits and the health findings scoped to it.
+func (s *Server) namespace(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := s.ctx(r)
+	defer cancel()
+	v, ok := s.namespaceViewer(w, ctx)
+	if !ok {
+		return
+	}
+	d, err := v.Namespace(ctx, r.PathValue("name"))
+	if errors.Is(err, inspect.ErrNamespaceNotFound) {
+		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	respond(w, s.log, func() (any, error) { return d, err })
 }

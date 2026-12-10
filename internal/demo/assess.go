@@ -253,6 +253,14 @@ func assessObjects(now time.Time) []runtime.Object {
 		}
 		return rq
 	}
+	objs = append(objs, &corev1.LimitRange{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "platform", Name: "default-limits"},
+		Spec: corev1.LimitRangeSpec{Limits: []corev1.LimitRangeItem{{
+			Type:           corev1.LimitTypeContainer,
+			Default:        corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m"), corev1.ResourceMemory: resource.MustParse("512Mi")},
+			DefaultRequest: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("128Mi")},
+		}}},
+	})
 	objs = append(objs,
 		q("analytics", "analytics-quota",
 			map[corev1.ResourceName]string{corev1.ResourceRequestsCPU: "8", corev1.ResourceRequestsMemory: "32Gi", corev1.ResourcePods: "10"},

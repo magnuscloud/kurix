@@ -226,7 +226,7 @@ function Stat({
   );
 }
 
-function FindingDetail({ f }: { f: AssessFinding }) {
+export function FindingDetail({ f }: { f: AssessFinding }) {
   const w = f.workload ?? (DIAGNOSABLE.includes(f.resource.kind) && f.resource.namespace ? f.resource : undefined);
   return (
     <div className="finding-detail">
