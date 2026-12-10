@@ -63,7 +63,13 @@ func New(opts Options) (*Client, error) {
 		// One response per connection (HTTP/1.1) is what the tunnel carries well.
 		cfg.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	}
-	cs, err := kubernetes.NewForConfig(cfg)
+	// The typed clients speak protobuf: a fraction of the size of JSON and
+	// quicker to decode, which matters most for big pod lists over a tunnel.
+	// cfg itself stays JSON for the explorer's dynamic and raw requests.
+	pcfg := rest.CopyConfig(cfg)
+	pcfg.AcceptContentTypes = "application/vnd.kubernetes.protobuf,application/json"
+	pcfg.ContentType = "application/vnd.kubernetes.protobuf"
+	cs, err := kubernetes.NewForConfig(pcfg)
 	if err != nil {
 		return nil, fmt.Errorf("creating clientset: %w", err)
 	}

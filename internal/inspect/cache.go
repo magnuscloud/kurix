@@ -86,6 +86,9 @@ func (in *Inspector) listNodes(ctx context.Context) ([]corev1.Node, error) {
 		l, err := in.cache.nodes.List(labels.Everything())
 		return derefAll(l), err
 	}
+	if in.cache != nil {
+		return nil, errLoading("nodes")
+	}
 	r, err := in.cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
@@ -101,6 +104,12 @@ func (in *Inspector) listPods(ctx context.Context, ns string) ([]corev1.Pod, err
 		}
 		l, err := in.cache.pods.Pods(ns).List(labels.Everything())
 		return derefAll(l), err
+	}
+	if ns == "" && in.cache != nil {
+		// The pod informer is still on its first LIST (retrying with
+		// backoff). A second, paged cluster-wide LIST would compete with it
+		// through the tunnel and time out, so wait for the informer.
+		return nil, errLoading("pods")
 	}
 	var out []corev1.Pod
 	err := pager.New(func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
@@ -120,6 +129,9 @@ func (in *Inspector) listDeployments(ctx context.Context, ns string) ([]appsv1.D
 		}
 		l, err := in.cache.deps.Deployments(ns).List(labels.Everything())
 		return derefAll(l), err
+	}
+	if ns == "" && in.cache != nil {
+		return nil, errLoading("deployments")
 	}
 	var out []appsv1.Deployment
 	err := pager.New(func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
@@ -267,4 +279,8 @@ func WarningEventInformer(f informers.SharedInformerFactory) {
 				}
 			})
 	})
+}
+
+func errLoading(what string) error {
+	return errors.New(what + " are still loading from the cluster; try again in a moment")
 }
