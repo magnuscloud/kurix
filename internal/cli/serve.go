@@ -71,7 +71,8 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 			hub := live.New(log)
 			if g.demo {
 				c := demoClient()
-				engine = rca.Engine{Inspector: inspect.New(c.Clientset, c.ContextName, c.Host).WithLogs(demo.Logs)}
+				in := inspect.New(c.Clientset, c.ContextName, c.Host).WithLogs(demo.Logs)
+				engine = localEngine{Engine: rca.Engine{Inspector: in}, fleet: demoFleet{main: in}}
 				hub.Watch(ctx, c.Clientset)
 				go demo.Simulate(ctx, c.Clientset)
 			} else {

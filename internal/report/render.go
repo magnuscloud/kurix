@@ -152,7 +152,7 @@ func pdfTable(pdf *fpdf.Fpdf, t func(string) string, usable float64, bl Block) {
 	}
 	for _, r := range bl.Rows {
 		for i := 0; i < n && i < len(r); i++ {
-			w := float64(len(r[i]))
+			w := float64(len(r[i])) + 2 // room for padding, so short cells do not wrap
 			if w > 60 {
 				w = 60
 			}
@@ -168,6 +168,35 @@ func pdfTable(pdf *fpdf.Fpdf, t func(string) string, usable float64, bl Block) {
 	widths := make([]float64, n)
 	for i := range weights {
 		widths[i] = usable * weights[i] / total
+	}
+	// Short cells (IDs, severities, counts) must not wrap: widen their
+	// column to fit, taking the room from the widest column.
+	pdf.SetFont("Helvetica", "B", 7.8)
+	for i := 0; i < n; i++ {
+		need := 0.0
+		cells := []string{bl.Header[i]}
+		for _, r := range bl.Rows {
+			if i < len(r) {
+				cells = append(cells, r[i])
+			}
+		}
+		for _, c := range cells {
+			if len(c) <= 16 {
+				need = max(need, pdf.GetStringWidth(t(c))+6) // cell padding and fpdf margins
+			}
+		}
+		if widths[i] < need {
+			widest := 0
+			for j := range widths {
+				if widths[j] > widths[widest] {
+					widest = j
+				}
+			}
+			if widest != i && widths[widest]-(need-widths[i]) > 30 {
+				widths[widest] -= need - widths[i]
+				widths[i] = need
+			}
+		}
 	}
 	const lh = 3.8
 	row := func(cells []string, header bool) {

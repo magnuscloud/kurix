@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/magnuscloud/kurix/internal/assess"
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/rca"
 )
@@ -49,9 +50,10 @@ func (d *Doc) table(header []string, rows [][]string) {
 
 const readOnlyNote = "Kurix is read-only: these fixes are suggestions and were not applied."
 
-// HealthDoc builds the cluster report: the health summary, its findings
-// and the root-cause analysis of each failing workload.
-func HealthDoc(h *inspect.ClusterHealth, rcas []*rca.Report) *Doc {
+// HealthDoc builds the cluster report: the health summary, its findings,
+// the root-cause analysis of each failing workload and, when a is not nil,
+// the networking, security and configuration assessment.
+func HealthDoc(h *inspect.ClusterHealth, rcas []*rca.Report, a *assess.Report) *Doc {
 	d := &Doc{Title: "Kurix health report"}
 	d.h(1, "Kurix health report: "+dash(h.Context))
 	d.p(fmt.Sprintf("Generated %s · cluster %s · Kubernetes %s", stamp(h.GeneratedAt), dash(h.Server), dash(h.Version)))
@@ -95,6 +97,10 @@ func HealthDoc(h *inspect.ClusterHealth, rcas []*rca.Report) *Doc {
 		for _, r := range rcas {
 			rcaBlocks(d, r, 3, false)
 		}
+	}
+	if a != nil {
+		d.h(2, "Assessment")
+		assessBlocks(d, a, 3, false)
 	}
 	footer(d)
 	return d

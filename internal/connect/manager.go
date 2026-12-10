@@ -13,6 +13,7 @@ import (
 
 	"k8s.io/client-go/informers"
 
+	"github.com/magnuscloud/kurix/internal/fleet"
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/kube"
 	"github.com/magnuscloud/kurix/internal/live"
@@ -49,6 +50,11 @@ type Manager struct {
 	connecting string
 
 	live *live.Hub // optional; fed from the active cluster
+
+	// The multi-cluster view's last results, by context.
+	fleetMu       sync.Mutex
+	fleetCache    map[string]fleet.Cluster
+	fleetScanning bool
 }
 
 // conn is one connected cluster.

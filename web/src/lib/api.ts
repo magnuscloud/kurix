@@ -1,6 +1,9 @@
 // Thin read-only client for the Kurix engine API.
 import type {
   Account,
+  AssessArea,
+  AssessReport,
+  FleetOverview,
   ClusterHealth,
   Configured,
   ContextInfo,
@@ -108,6 +111,11 @@ export const api = {
     ),
   rca: (t: RCATarget, signal?: AbortSignal) =>
     get<RCAReport>("/rca", { namespace: t.namespace, kind: t.kind, name: t.name }, signal),
+  /** The assessment of every area; pages filter it, so they share one request. */
+  assess: (includeSystem = false, signal?: AbortSignal) =>
+    get<AssessReport>("/assess", { system: includeSystem ? 1 : undefined }, signal),
+  /** The multi-cluster view; scan starts a background scan of every context. */
+  clusters: (scan = false, signal?: AbortSignal) => get<FleetOverview>("/clusters", { scan: scan ? 1 : undefined }, signal),
   explain: (t: RCATarget, signal?: AbortSignal) =>
     get<{ provider: string; markdown: string }>("/explain", { namespace: t.namespace, kind: t.kind, name: t.name }, signal),
 };
@@ -120,6 +128,14 @@ export function reportURL(format: "md" | "pdf", t?: RCATarget): string {
     qs.set("kind", t.kind);
     qs.set("name", t.name);
   }
+  return `${BASE}/report?${qs}`;
+}
+
+/** URL that downloads the assessment report, optionally of one area. */
+export function assessReportURL(format: "md" | "pdf", area?: AssessArea, includeSystem = false): string {
+  const qs = new URLSearchParams({ format, scope: "assessment" });
+  if (area) qs.set("area", area);
+  if (includeSystem) qs.set("system", "1");
   return `${BASE}/report?${qs}`;
 }
 

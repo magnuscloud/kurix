@@ -1,5 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { Assessment } from "./pages/Assessment";
+import { Clusters } from "./pages/Clusters";
 import { Deployments } from "./pages/Deployments";
 import { Diagnose } from "./pages/Diagnose";
 import { Events } from "./pages/Events";
@@ -21,6 +23,32 @@ export function App() {
           <Route path="events" element={<Events />} />
           <Route path="rca" element={<Diagnose />} />
           <Route path="rca/:ns/:kind/:name" element={<RCA />} />
+          <Route
+            path="network"
+            element={
+              <Assessment
+                key="network"
+                title="Networking"
+                subtitle="Services and endpoints, cluster DNS, Ingress and NetworkPolicy"
+                areas={[{ area: "network", label: "Networking" }]}
+              />
+            }
+          />
+          <Route
+            path="security"
+            element={
+              <Assessment
+                key="security"
+                title="Security and configuration"
+                subtitle="Privileged and root containers, host access, RBAC, resource limits, probes, quotas and Pod Security"
+                areas={[
+                  { area: "security", label: "Security and RBAC" },
+                  { area: "config", label: "Configuration" },
+                ]}
+              />
+            }
+          />
+          <Route path="clusters" element={<Clusters />} />
           <Route path="setup" element={<Setup />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

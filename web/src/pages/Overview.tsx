@@ -145,6 +145,8 @@ export function Overview() {
             </div>
           )}
 
+          <AssessSummary />
+
           <div className="grid-2">
             <div className="card">
               <h2>Findings</h2>
@@ -245,5 +247,35 @@ export function Overview() {
         </>
       )}
     </Page>
+  );
+}
+
+/** The assessment at a glance, linking to the Networking and Security pages. */
+function AssessSummary() {
+  const info = useApi((s) => api.info(s), [], 60_000);
+  const enabled = !!info.data?.assess;
+  const { data } = useApi((s) => (enabled ? api.assess(false, s) : Promise.resolve(undefined)), [enabled], 120_000);
+  if (!enabled || !data) return null;
+  const pages: Record<string, string> = { network: "/network", security: "/security", config: "/security" };
+  return (
+    <div className="card assess-summary">
+      <h2>Assessment</h2>
+      <div className="assess-areas">
+        {data.areas.map((a) => (
+          <Link key={a.area} to={pages[a.area]} className="assess-area">
+            <strong>{a.title}</strong>
+            <span>
+              {a.counts.high > 0 && <StatusBadge status="critical" label={`${a.counts.high} high`} />}
+              {a.counts.medium > 0 && <StatusBadge status="warning" label={`${a.counts.medium} medium`} />}
+              {a.counts.low > 0 && <StatusBadge status="unknown" label={`${a.counts.low} low`} />}
+              {a.counts.high + a.counts.medium + a.counts.low === 0 && <StatusBadge status="healthy" label="all passed" />}
+            </span>
+            <span className="muted small">
+              {a.passed} of {a.checks} checks passed
+            </span>
+          </Link>
+        ))}
+      </div>
+    </div>
   );
 }

@@ -37,6 +37,20 @@ Each `Finding` carries its Warning events as evidence. Findings about workloads 
 
 `rca.Engine` wraps an `*inspect.Inspector` so the demo cluster and the CLI can diagnose directly; `connect.Manager` exposes the same `Diagnose` for the active context. `internal/report` turns health and RCA reports into one document model rendered as Markdown or PDF (go-pdf/fpdf, no external tools). `internal/explain` is the optional AI hook: a provider receives only the report JSON and fixed instructions to stay within it; the API route and the UI button exist only when a provider is configured.
 
+## Assessments (`internal/assess`)
+
+`assess.Run` lists what the checks need once, in parallel (namespaces, pods, Services, EndpointSlices, Warning events, Ingresses and IngressClasses, NetworkPolicies, workload controllers, ResourceQuotas, LimitRanges, RBAC), then runs 37 deterministic checks in three areas:
+
+- **Networking** (`network.go`): Service selectors that match no pod (with the label values that do exist, to show a typo), Services with no ready endpoints (linked to the failing workload for root cause), target ports the pods do not declare, LoadBalancers with no address (with the Service's Warning events) or open to every source, cluster DNS (kube-dns) missing, down or single-replica, Ingress backends that do not exist, use a port the Service lacks or have no ready endpoints, unknown IngressClasses, missing TLS Secrets (existence only), conflicting host and path, Ingresses no controller admitted, namespaces without NetworkPolicy, policies that select nothing, and Services whose every backend is isolated by deny-all ingress policies.
+- **Security and RBAC** (`security.go`, `rbac.go`): privileged containers, host namespaces, hostPath (High for `/`, system paths and runtime sockets), dangerous capabilities, `runAsUser: 0`, non-root not enforced, the Restricted baseline (no privilege escalation, drop ALL, read-only root, seccomp), workloads whose ServiceAccount is bound to cluster-admin, cluster-admin and wildcard grants, cluster-wide Secret read, escalate/bind/impersonate, and bindings to anonymous or all users.
+- **Configuration** (`config.go`): missing requests and memory limits (unless a LimitRange supplies defaults), Service backends without a readiness probe, mutable image tags, namespaces without a ResourceQuota, quotas at 90% or 100%, and namespaces without a Pod Security Admission `enforce` level.
+
+Workload checks run once per controller template (Deployment, StatefulSet, DaemonSet, CronJob, standalone Job, unowned Pod), not per pod. System namespaces (`kube-*`, `*-system`) and platform RBAC (`system:`, `eks:`, `aks-` and bootstrap-labelled roles) are left out unless `IncludeSystem` is set, so a managed cluster's own add-ons do not drown the application findings. Every finding carries the check, severity, the object, a sentence in words, evidence (field paths and values, matching objects, events), a suggested fix and, where useful, a kubectl command; nothing is applied. A list Kurix may not read marks the checks that need it as skipped instead of passed.
+
+## Multi-cluster view (`internal/fleet`)
+
+`fleet.Scan` reads one cluster's health and assessment into a summary; `fleet.ScanAll` does that for many in parallel (3 at a time, 90 s each). `connect.Manager.Fleet` lists every context: the active cluster is refreshed on request (at most once a minute); `scan=1` starts a background scan of all of them. Warm clusters are read through their open connection; others get a short-lived client, and an SSM tunnel for private EKS clusters, closed after the scan. Scanning never switches the active cluster. An unreachable cluster is reported with its error. In demo mode the fleet is the demo cluster plus two synthetic ones (`demo.Fleet`).
+
 ## API (`internal/api`)
 
 - Go 1.22+ `net/http` routing with method patterns (`GET /api/v1/...`).
@@ -79,6 +93,6 @@ React 19 + TypeScript built with Vite. No component library: a small set of comp
 |---|---|
 | 2 – Diagnostics & RCA | Done: `internal/rca`, `internal/report`. New failure modes are new entries in `rules`. |
 | 2 – "Explain this" | Register an `explain.Provider` (Bedrock, Azure OpenAI, Anthropic, local model); the UI button appears when `/api/v1/info` reports `explain: true`. |
-| 3 – Assessments | Networking and security rule sets on the same rule interface; multi-cluster view over `connect.Manager`. |
+| 3 – Assessments | Done: `internal/assess` (networking, security, configuration), `internal/fleet` and `connect.Manager.Fleet` (multi-cluster). New checks are an entry in `checks.go` plus a function in the area's file. |
 | 4 – AI assistant | Natural-language questions answered over the same evidence bundles. |
 | 5 – Remediation | `internal/remediate` with a separate opt-in RBAC role, an approval queue, dry-run previews and an audit log. The RCA `Fix` entries become proposed actions. |
