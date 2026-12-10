@@ -711,8 +711,8 @@ func ruleFailedCreate(f *facts) []Cause {
 // ---- dependencies -----------------------------------------------------------------
 
 var (
-	dependencyError = regexp.MustCompile(`(?i)(connection refused|econnrefused|no such host|could not translate host name|name or service not known|getaddrinfo|temporary failure in name resolution|nodename nor servname|i/o timeout|connection timed out|etimedout|connect timeout|connection reset|no route to host|host unreachable|network is unreachable|could not connect to|failed to connect to|unable to connect to|cannot connect to|dial tcp)`)
-	dnsError        = regexp.MustCompile(`(?i)(no such host|could not translate host name|name or service not known|getaddrinfo|temporary failure in name resolution|nodename nor servname|enotfound)`)
+	dependencyError = regexp.MustCompile(`(?i)(connection refused|econnrefused|enotfound|bad address|could not resolve host|unknownhostexception|name does not resolve|no such host|could not translate host name|name or service not known|getaddrinfo|temporary failure in name resolution|nodename nor servname|i/o timeout|connection timed out|etimedout|connect timeout|connection reset|no route to host|host unreachable|network is unreachable|could not connect to|failed to connect to|unable to connect to|cannot connect to|dial tcp)`)
+	dnsError        = regexp.MustCompile(`(?i)(bad address|could not resolve host|unknownhostexception|name does not resolve|no such host|could not translate host name|name or service not known|getaddrinfo|temporary failure in name resolution|nodename nor servname|enotfound)`)
 	refusedError    = regexp.MustCompile(`(?i)(connection refused|econnrefused)`)
 )
 

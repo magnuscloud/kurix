@@ -95,3 +95,21 @@ func TestDiffTemplatesNeverShowsSecretValues(t *testing.T) {
 		t.Errorf("secret ref not shown as a reference: %s", all)
 	}
 }
+
+func TestRealWorldDependencyWording(t *testing.T) {
+	cases := map[string]string{
+		`psql: error: could not translate host name "payments-db-v2" to address: Name does not resolve`: "payments-db-v2",
+		"wget: bad address 'cache:6379'":                                          "cache",
+		"curl: (6) Could not resolve host: orders-api":                            "orders-api",
+		"Error: getaddrinfo ENOTFOUND mongo.data.svc":                             "mongo.data.svc",
+		"java.net.UnknownHostException: kafka-0.kafka: Name or service not known": "kafka-0.kafka",
+	}
+	for line, want := range cases {
+		if !dependencyError.MatchString(line) || !dnsError.MatchString(line) {
+			t.Errorf("not a DNS dependency error: %q", line)
+		}
+		if h, _ := extractHost(line); h != want {
+			t.Errorf("extractHost(%q) = %q, want %q", line, h, want)
+		}
+	}
+}

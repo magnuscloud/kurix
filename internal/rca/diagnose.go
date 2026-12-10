@@ -275,6 +275,7 @@ var (
 		regexp.MustCompile(`dial tcp:? (?:lookup )?\[?([A-Za-z0-9][A-Za-z0-9.:-]*?)\]?:(\d{1,5})\b`),
 		regexp.MustCompile(`lookup ([A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9])`),
 		regexp.MustCompile(`host name "([^"]+)"`),
+		regexp.MustCompile(`(?i)(?:ENOTFOUND|UnknownHostException:|bad address|could not resolve host:?)\s*'?([A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9])(?::(\d{2,5}))?`),
 		regexp.MustCompile(`(?i)(?:host|server|address|endpoint)[ =:"']+([A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9])(?::(\d{2,5}))?`),
 		regexp.MustCompile(`(?i)(?:connect(?:ing)? to|connection to|reach|at)\s+["'(]?(?:[a-z]+://)?(?:[^@\s/]+@)?([A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]):(\d{2,5})`),
 		regexp.MustCompile(`(?:[a-z]+://)(?:[^@\s/]+@)?([A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9])(?::(\d{2,5}))?`),

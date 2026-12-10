@@ -721,7 +721,21 @@ func (c *collector) secret(ctx context.Context, ns, name string, want map[string
 // lookupHost resolves a host name against the cluster's Services.
 func (c *collector) lookupHost(ctx context.Context, host, port string) HostRef {
 	h := HostRef{Host: host, Port: port}
-	if host == "localhost" {
+	if host == "localhost" || strings.HasPrefix(host, "127.") {
+		return h
+	}
+	// An IP: is it a Service's ClusterIP?
+	if isIPv4(host) {
+		for _, ns := range []string{c.w.namespace, ""} {
+			for _, s := range c.services(ctx, ns) {
+				if s.Spec.ClusterIP == host {
+					h.InCluster, h.Exists = true, true
+					h.Service = s.Namespace + "/" + s.Name
+					h.Ready, _ = c.endpoints(ctx, s.Namespace, s.Name)
+					return h
+				}
+			}
+		}
 		return h
 	}
 	name, ns := host, c.w.namespace
@@ -779,4 +793,17 @@ func contains(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func isIPv4(s string) bool {
+	parts := strings.Split(s, ".")
+	if len(parts) != 4 {
+		return false
+	}
+	for _, p := range parts {
+		if _, err := strconv.Atoi(p); err != nil || p == "" {
+			return false
+		}
+	}
+	return true
 }
