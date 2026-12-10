@@ -762,3 +762,22 @@ var (
 	clusterNameRE = regexp.MustCompile(`^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$`)
 	regionRE      = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
 )
+
+// WarmOnStart connects to the saved clusters when the server starts, if the
+// AWS sign-in is still good, so they are ready before anyone opens a page.
+func (s *Service) WarmOnStart() {
+	st, err := onboard.LoadState(s.Paths)
+	if err != nil || st.SSO.StartURL == "" {
+		return
+	}
+	configured := false
+	for _, c := range st.Clusters {
+		configured = configured || c.Configured
+	}
+	if !configured {
+		return
+	}
+	if chk, _ := s.checkSSO(s.BaseCtx, st.SSO); chk.Usable() {
+		_ = s.CheckClusters(nil)
+	}
+}

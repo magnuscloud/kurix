@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"k8s.io/client-go/kubernetes"
 	"log/slog"
 	"sync"
 	"time"
@@ -30,6 +31,8 @@ import (
 type Manager struct {
 	checkMu  sync.Mutex // guards checkMap
 	checkMap map[string]ClusterCheck
+
+	keepAliveOnce sync.Once
 
 	opts  kube.Options
 	paths onboard.Paths
@@ -68,6 +71,10 @@ type conn struct {
 	cluster  *onboard.Cluster // set when the context came from Kurix's AWS setup
 	stop     context.CancelFunc
 	lastUsed time.Time
+	// pinned: kept connected for good (the person's saved clusters), outside
+	// the KeepWarm limit.
+	pinned    bool
+	clientset kubernetes.Interface
 }
 
 func (c *conn) close() {
@@ -169,6 +176,7 @@ func (m *Manager) Use(ctx context.Context, name string) error {
 	m.mu.RUnlock()
 	if existing != nil {
 		if existing.tunnel == nil || tunnelAlive(existing.tunnel) {
+			m.startInformers(existing) // a cluster opened in the background has none yet
 			m.activate(existing)
 			return nil
 		}
@@ -210,17 +218,8 @@ func (m *Manager) Use(ctx context.Context, name string) error {
 		m.noteFailure(err)
 		return err
 	}
-	cn := &conn{name: c.ContextName, insp: inspect.New(c.Clientset, c.ContextName, c.Host), tunnel: tunnel, cluster: cluster}
-	if m.Informers {
-		f := informers.NewSharedInformerFactory(c.Clientset, 0)
-		cn.insp.UseInformers(f)
-		if m.live != nil {
-			m.live.Attach(f, func() bool { return m.isActive(cn) })
-		}
-		wctx, cancel := context.WithCancel(context.Background())
-		cn.stop = cancel
-		f.Start(wctx.Done())
-	}
+	cn := &conn{name: c.ContextName, insp: inspect.New(c.Clientset, c.ContextName, c.Host), tunnel: tunnel, cluster: cluster, clientset: c.Clientset}
+	m.startInformers(cn)
 	m.mu.Lock()
 	m.conns[cn.name] = cn
 	if name != "" && name != cn.name {
@@ -275,7 +274,9 @@ func (m *Manager) evict() {
 		m.mu.RLock()
 		uniq := map[*conn]bool{}
 		for _, c := range m.conns {
-			uniq[c] = true
+			if !c.pinned {
+				uniq[c] = true
+			}
 		}
 		var oldest *conn
 		for c := range uniq {
@@ -475,4 +476,20 @@ func (m *Manager) rememberBastion(clusterID, bastion string) {
 			return
 		}
 	}
+}
+
+// startInformers makes the connection's views read from WATCH-fed caches,
+// once (clusters opened in the background start them when first used).
+func (m *Manager) startInformers(cn *conn) {
+	if !m.Informers || cn.stop != nil || cn.clientset == nil {
+		return
+	}
+	f := informers.NewSharedInformerFactory(cn.clientset, 0)
+	cn.insp.UseInformers(f)
+	if m.live != nil {
+		m.live.Attach(f, func() bool { return m.isActive(cn) })
+	}
+	wctx, cancel := context.WithCancel(context.Background())
+	cn.stop = cancel
+	f.Start(wctx.Done())
 }

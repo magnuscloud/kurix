@@ -101,6 +101,7 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 						return err
 					}
 					svc.BaseCtx = ctx
+					go svc.WarmOnStart()
 					opts = append(opts, api.WithSetup(svc.Handler()))
 				}
 			}

@@ -1348,13 +1348,14 @@ function MyClusters({
           disabled={!signedIn || checking || saved.length === 0}
           onClick={() => run("check", () => setup.checkClusters())}
         >
-          {checking ? "Checking…" : "Check all"}
+          {checking ? "Connecting…" : "Reconnect all"}
         </button>
       </div>
       <p className="muted small">
         The clusters Kurix keeps for you. They stay here between sign-ins, and
-        their connection is checked after each one. Private clusters connect
-        through an SSM tunnel that opens when you pick them.
+        Kurix opens a connection to every one of them after you sign in, in
+        parallel, and keeps it open, so picking a cluster is instant. Private
+        clusters connect through an SSM tunnel on their bastion host.
       </p>
       {saved.length === 0 ? (
         <p className="muted">
@@ -1408,7 +1409,7 @@ function statusOf(
 ): { label: string; cls: string; detail?: string } {
   const k = c.check;
   if (k?.state === "checking")
-    return { label: "Checking…", cls: "badge-warning" };
+    return { label: "Connecting…", cls: "badge-warning" };
   if (k?.state === "ok")
     return {
       label: "Connected",
@@ -1474,7 +1475,7 @@ function SavedRow({
           disabled={!!busy || !signedIn || c.check?.state === "checking"}
           onClick={onCheck}
         >
-          Check
+          Reconnect
         </button>{" "}
         <button
           type="button"

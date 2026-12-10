@@ -2,6 +2,10 @@ package connect
 
 import (
 	"context"
+
+	"github.com/magnuscloud/kurix/internal/inspect"
+	"github.com/magnuscloud/kurix/internal/kube"
+	"github.com/magnuscloud/kurix/internal/onboard"
 	"sync"
 	"time"
 )
@@ -35,10 +39,10 @@ func (m *Manager) Checks() map[string]ClusterCheck {
 	return out
 }
 
-// CheckClusters tests the connection to each context in the background (the
-// SSM tunnel, the AWS token and the API server answering), three at a time.
-// It is read-only: a short-lived client is opened and closed. Contexts that
-// are already being checked are skipped.
+// CheckClusters connects to each context in the background, four at a time
+// (the SSM tunnel, the AWS token and the API server answering), and keeps
+// the connection open, so picking a cluster later is instant. It is
+// read-only. Contexts that are already being connected are skipped.
 func (m *Manager) CheckClusters(contexts []string) {
 	var todo []string
 	for _, c := range contexts {
@@ -52,7 +56,7 @@ func (m *Manager) CheckClusters(contexts []string) {
 		return
 	}
 	go func() {
-		sem := make(chan struct{}, 3)
+		sem := make(chan struct{}, 4)
 		var wg sync.WaitGroup
 		for _, name := range todo {
 			wg.Add(1)
@@ -63,13 +67,10 @@ func (m *Manager) CheckClusters(contexts []string) {
 				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 				defer cancel()
 				start := time.Now()
-				_, done, err := m.openForScan(ctx, name)
+				err := m.warmOne(ctx, name)
 				res := ClusterCheck{Context: name, State: "ok", CheckedAt: time.Now().UTC(), TookMS: time.Since(start).Milliseconds()}
 				if err != nil {
 					res.State, res.Message = "failed", explainConnect(err)
-				}
-				if done != nil {
-					done()
 				}
 				m.setCheck(res)
 			}(name)
@@ -101,4 +102,114 @@ func contains(s string, subs ...string) bool {
 		}
 	}
 	return false
+}
+
+// warmOne makes sure the context has a live, pinned connection: an existing
+// one is pinged, otherwise its tunnel and client are opened. The connection
+// stays open (the keep-alive loop looks after it) until Close.
+func (m *Manager) warmOne(ctx context.Context, name string) error {
+	m.mu.RLock()
+	existing := m.conns[name]
+	m.mu.RUnlock()
+	if existing != nil && (existing.tunnel == nil || tunnelAlive(existing.tunnel)) {
+		m.mu.Lock()
+		existing.pinned = true
+		m.mu.Unlock()
+		if c, err := kube.New(withContext(m.opts, name)); err == nil {
+			// A fresh client proves the credentials still work; the open
+			// connection is kept.
+			if err := probe(ctx, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if existing != nil {
+		m.drop(existing)
+	}
+	var cluster *onboard.Cluster
+	var tunnel *onboard.Tunnel
+	if st, err := onboard.LoadState(m.paths); err == nil {
+		if c := st.ClusterByContext(name); c != nil {
+			cc := *c
+			cluster = &cc
+			if c.Access == onboard.AccessSSM {
+				t, err := onboard.StartTunnelAuto(ctx, m.paths, cc)
+				if err != nil {
+					return err
+				}
+				tunnel = t
+				if t.Bastion != "" && t.Bastion != cc.Bastion {
+					m.rememberBastion(cc.ID, t.Bastion)
+					cluster.Bastion = t.Bastion
+				}
+			}
+		}
+	}
+	c, err := kube.New(withContext(m.opts, name))
+	if err == nil {
+		err = probe(ctx, c)
+	}
+	if err != nil {
+		tunnel.Stop()
+		return err
+	}
+	cn := &conn{name: c.ContextName, insp: inspect.New(c.Clientset, c.ContextName, c.Host), tunnel: tunnel, cluster: cluster,
+		clientset: c.Clientset, pinned: true, lastUsed: time.Now()}
+	m.mu.Lock()
+	if dup := m.conns[name]; dup != nil { // opened meanwhile by Use
+		m.mu.Unlock()
+		tunnel.Stop()
+		m.mu.Lock()
+		dup.pinned = true
+		m.mu.Unlock()
+		return nil
+	}
+	m.conns[cn.name] = cn
+	if name != cn.name {
+		m.conns[name] = cn
+	}
+	m.mu.Unlock()
+	m.keepAliveOnce.Do(func() { go m.keepAlive() })
+	return nil
+}
+
+func withContext(o kube.Options, name string) kube.Options {
+	o.Context = name
+	return o
+}
+
+// keepAlive looks after the pinned connections: it pings each every few
+// minutes (SSM ends a tunnel that sits idle for 20 minutes) and reopens any
+// tunnel that closed.
+func (m *Manager) keepAlive() {
+	for range time.Tick(4 * time.Minute) {
+		m.mu.RLock()
+		var pinned []*conn
+		seen := map[*conn]bool{}
+		for _, c := range m.conns {
+			if c.pinned && !seen[c] {
+				seen[c] = true
+				pinned = append(pinned, c)
+			}
+		}
+		m.mu.RUnlock()
+		for _, c := range pinned {
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			if c.tunnel != nil && !tunnelAlive(c.tunnel) && c.cluster != nil {
+				m.log.Info("reopening a closed SSM tunnel", "context", c.name)
+				if nt, err := onboard.StartTunnelAuto(ctx, m.paths, *c.cluster); err == nil {
+					m.mu.Lock()
+					c.tunnel = nt
+					m.mu.Unlock()
+				} else {
+					m.log.Warn("could not reopen the SSM tunnel", "context", c.name, "err", err)
+					m.setCheck(ClusterCheck{Context: c.name, State: "failed", Message: err.Error(), CheckedAt: time.Now().UTC()})
+				}
+			} else if c.clientset != nil {
+				_, _ = c.clientset.Discovery().ServerVersion()
+			}
+			cancel()
+		}
+	}
 }
