@@ -1008,6 +1008,19 @@ function InventoryView({
     );
   }, [clusters]);
 
+  const ready: Configured[] = useMemo(
+    () =>
+      clusters
+        .filter((c) => c.configured && c.context)
+        .map((c) => ({
+          context: c.context!,
+          cluster: c.name,
+          access: c.access ?? c.recommended,
+          bastion: c.bastion,
+          port: c.localPort,
+        })),
+    [clusters],
+  );
   const accountsWithEks = new Set(clusters.map((c) => c.accountId)).size;
   const selected = clusters.filter((c) => choices[c.id]?.selected);
   const problems = selected
@@ -1123,40 +1136,49 @@ function InventoryView({
         )}
       </Step>
 
-      <Step n={4} title="Configure access" done={!!result}>
+      <Step n={4} title="Your clusters" done={ready.length > 0 || !!result}>
         <p>
-          Kurix writes one kubeconfig context per cluster, signed in with{" "}
-          <code>aws eks get-token</code> and your SSO role (no keys are stored).
-          Private clusters connect through an SSM port forward on their bastion
-          host, which Kurix opens when you connect.
+          Kurix sets up access to every cluster it finds on its own, using your
+          SSO role (no keys are stored). Private clusters connect through an
+          SSM tunnel on their bastion host, opened when you pick the cluster.
+          Nothing to configure by hand.
         </p>
-        <div className="form-row">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={
-              saving || stale || selected.length === 0 || problems.length > 0
-            }
-            onClick={configure}
-          >
-            {saving
-              ? "Writing…"
-              : `Configure ${selected.length} cluster${selected.length === 1 ? "" : "s"}`}
-          </button>
-          {stale && (
-            <span className="muted small">
-              Sign in again first: connecting to these clusters needs a valid
-              AWS sign-in.
-            </span>
-          )}
-          {problems.length > 0 && (
-            <span className="muted small">
-              {problems[0][0].name}: {problems[0][1]}
-            </span>
-          )}
-        </div>
+        {stale && (
+          <p className="muted small">
+            Sign in again first: connecting to these clusters needs a valid AWS
+            sign-in.
+          </p>
+        )}
+        {ready.length > 0 || result ? (
+          <ConfiguredList result={result ?? { configured: ready, kubeconfig: "" }} />
+        ) : (
+          <p className="muted">
+            No cluster is reachable yet. The notes in the table above say why.
+          </p>
+        )}
+        <details className="problems">
+          <summary>Change access for a cluster</summary>
+          <div className="form-row">
+            <button
+              type="button"
+              className="btn"
+              disabled={
+                saving || stale || selected.length === 0 || problems.length > 0
+              }
+              onClick={configure}
+            >
+              {saving
+                ? "Writing…"
+                : `Apply the choices above to ${selected.length} cluster${selected.length === 1 ? "" : "s"}`}
+            </button>
+            {problems.length > 0 && (
+              <span className="muted small">
+                {problems[0][0].name}: {problems[0][1]}
+              </span>
+            )}
+          </div>
+        </details>
         <ErrorLine error={error} />
-        {result && <ConfiguredList result={result} />}
       </Step>
     </>
   );
@@ -1311,7 +1333,6 @@ function ConfiguredList({
       setConnecting(undefined);
     }
   };
-  const tunnels = result.configured.filter((c) => c.access === "ssm");
   return (
     <div className="configured">
       <table>
@@ -1350,11 +1371,7 @@ function ConfiguredList({
         </tbody>
       </table>
       <ErrorLine error={error} />
-      <p className="muted small">
-        To use these contexts with kubectl too (PowerShell):
-      </p>
-      <pre>{`$env:KUBECONFIG = "${result.kubeconfig}"
-kubectl config get-contexts${tunnels.length ? `\nnode kurix.cjs tunnel "${tunnels[0].context}"   # keeps a private cluster's tunnel open for kubectl` : ""}`}</pre>
+
     </div>
   );
 }

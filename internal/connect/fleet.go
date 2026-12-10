@@ -128,7 +128,7 @@ func (m *Manager) openForScan(ctx context.Context, name string) (*inspect.Inspec
 	var tunnel *onboard.Tunnel
 	if st, err := onboard.LoadState(m.paths); err == nil {
 		if c := st.ClusterByContext(name); c != nil && c.Access == onboard.AccessSSM {
-			t, err := onboard.StartTunnel(ctx, m.paths, *c)
+			t, err := onboard.StartTunnelAuto(ctx, m.paths, *c)
 			if err != nil {
 				return nil, nil, err
 			}

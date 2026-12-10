@@ -141,7 +141,7 @@ func StartTunnel(ctx context.Context, p Paths, c Cluster) (*Tunnel, error) {
 		}
 		select {
 		case <-t.done:
-			return nil, fmt.Errorf("the SSM tunnel through %s closed: %s", c.Bastion, t.Output())
+			return nil, &TunnelError{Bastion: c.Bastion, Output: t.Output(), Closed: true}
 		case <-ctx.Done():
 			t.Stop()
 			return nil, ctx.Err()
@@ -149,7 +149,7 @@ func StartTunnel(ctx context.Context, p Paths, c Cluster) (*Tunnel, error) {
 		}
 		if time.Now().After(deadline) {
 			t.Stop()
-			return nil, fmt.Errorf("the SSM tunnel through %s did not open within 45s: %s", c.Bastion, t.Output())
+			return nil, &TunnelError{Bastion: c.Bastion, Output: t.Output(), Timeout: true}
 		}
 	}
 }
@@ -229,4 +229,102 @@ func (w *tail) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.buf.String()
+}
+
+// TunnelError is a tunnel that did not open, with what the AWS CLI printed.
+type TunnelError struct {
+	Bastion string
+	Output  string
+	Closed  bool
+	Timeout bool
+}
+
+func (e *TunnelError) Error() string {
+	if e.Timeout {
+		return fmt.Sprintf("the SSM tunnel through %s did not open within 45s: %s", e.Bastion, e.Output)
+	}
+	return fmt.Sprintf("the SSM tunnel through %s closed: %s", e.Bastion, e.Output)
+}
+
+// Denied reports whether AWS refused this identity an SSM session on the
+// instance (an IAM policy matter, so another instance may well be allowed).
+func (e *TunnelError) Denied() bool {
+	o := strings.ToLower(e.Output)
+	return strings.Contains(o, "accessdenied") || strings.Contains(o, "is not authorized to perform")
+}
+
+// Offline reports whether the instance's SSM agent is not reachable.
+func (e *TunnelError) Offline() bool {
+	return strings.Contains(e.Output, "TargetNotConnected")
+}
+
+// SignedOut reports whether the credentials were missing or expired.
+func (e *TunnelError) SignedOut() bool {
+	o := strings.ToLower(e.Output)
+	return strings.Contains(o, "expiredtoken") || strings.Contains(o, "token has expired") || strings.Contains(o, "unable to locate credentials") ||
+		strings.Contains(o, "error loading sso") || strings.Contains(o, "sso session") || strings.Contains(o, "refresh token")
+}
+
+// maxBastionTries bounds how many instances are tried for one cluster.
+const maxBastionTries = 4
+
+// StartTunnelAuto opens the cluster's tunnel through its configured bastion
+// and, when AWS refuses the signed-in role a session on that instance or the
+// instance is offline, through the other bastion candidates found for the
+// cluster. The returned tunnel's Bastion is the instance that worked; the
+// caller should remember it. On failure the error says in plain words what
+// happened and what to do next.
+func StartTunnelAuto(ctx context.Context, p Paths, c Cluster) (*Tunnel, error) {
+	cands := []string{c.Bastion}
+	for _, b := range c.Bastions {
+		if b.ID != "" && b.ID != c.Bastion && b.Usable() && len(cands) < maxBastionTries {
+			cands = append(cands, b.ID)
+		}
+	}
+	var tried []string
+	var last error
+	for _, id := range cands {
+		cc := c
+		cc.Bastion = id
+		t, err := StartTunnel(ctx, p, cc)
+		if err == nil {
+			return t, nil
+		}
+		last = err
+		var te *TunnelError
+		if !errors.As(err, &te) || !(te.Denied() || te.Offline() || te.Timeout) || ctx.Err() != nil {
+			break
+		}
+		tried = append(tried, id)
+	}
+	return nil, ExplainTunnel(c, last, tried)
+}
+
+// ExplainTunnel turns a tunnel failure into a message with a next step.
+func ExplainTunnel(c Cluster, err error, tried []string) error {
+	var te *TunnelError
+	if !errors.As(err, &te) {
+		return err
+	}
+	who := c.Role
+	if who == "" || who == STSRole {
+		who = "the signed-in identity"
+	} else {
+		who = "your " + who + " role"
+	}
+	switch {
+	case te.SignedOut():
+		return errors.New("your AWS sign-in has expired. Sign in again on the Connect AWS page, then reconnect to " + c.Name + ".")
+	case te.Denied():
+		list := te.Bastion
+		if len(tried) > 1 {
+			list = strings.Join(tried, ", ")
+		}
+		return fmt.Errorf("%s is not allowed to open an SSM session on %s, the bastion Kurix found for %s, and no other bastion in its network worked either. Ask your AWS admin which instance you are meant to tunnel through, then tag it kurix:bastion=true (or have them allow ssm:StartSession on it for %s) and scan again. Nothing was changed.", who, list, c.Name, who)
+	case te.Offline():
+		return fmt.Errorf("the SSM agent on %s is not reachable, so %s cannot be tunnelled to. Check that the instance is running and has the SSM agent and its instance role, or tag another instance kurix:bastion=true and scan again.", te.Bastion, c.Name)
+	case te.Timeout:
+		return fmt.Errorf("the tunnel through %s did not open in time. The instance may not have a network path to %s; tag another instance in its VPC kurix:bastion=true and scan again. AWS CLI said: %s", te.Bastion, c.Name, te.Output)
+	}
+	return err
 }

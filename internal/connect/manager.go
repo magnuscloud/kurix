@@ -185,12 +185,17 @@ func (m *Manager) Use(ctx context.Context, name string) error {
 	var tunnel *onboard.Tunnel
 	if cluster != nil && cluster.Access == onboard.AccessSSM {
 		m.log.Debug("opening SSM tunnel", "context", name, "bastion", cluster.Bastion, "port", cluster.LocalPort)
-		t, err := onboard.StartTunnel(ctx, m.paths, *cluster)
+		t, err := onboard.StartTunnelAuto(ctx, m.paths, *cluster)
 		if err != nil {
 			m.noteFailure(err)
 			return err
 		}
 		tunnel = t
+		if t.Bastion != "" && t.Bastion != cluster.Bastion {
+			m.log.Info("tunnel opened through another bastion", "context", name, "bastion", t.Bastion)
+			m.rememberBastion(cluster.ID, t.Bastion)
+			cluster.Bastion = t.Bastion
+		}
 	}
 
 	c, err := kube.New(opts)
@@ -338,7 +343,7 @@ func (m *Manager) Current() (*inspect.Inspector, error) {
 		defer m.switching.Unlock()
 		if !tunnelAlive(c.tunnel) {
 			m.log.Warn("SSM tunnel closed; reopening", "context", c.name, "output", c.tunnel.Output())
-			nt, terr := onboard.StartTunnel(context.Background(), m.paths, *c.cluster)
+			nt, terr := onboard.StartTunnelAuto(context.Background(), m.paths, *c.cluster)
 			if terr != nil {
 				return nil, fmt.Errorf("the SSM tunnel to %s closed and could not be reopened: %w", c.name, terr)
 			}
@@ -451,4 +456,20 @@ func (m *Manager) DiagnoseAll(ctx context.Context, h *inspect.ClusterHealth, max
 		return nil
 	}
 	return rca.Engine{Inspector: in}.DiagnoseAll(ctx, h, max)
+}
+
+// rememberBastion saves the bastion a tunnel worked through, so the next
+// connection goes straight to it.
+func (m *Manager) rememberBastion(clusterID, bastion string) {
+	st, err := onboard.LoadState(m.paths)
+	if err != nil {
+		return
+	}
+	for i := range st.Clusters {
+		if st.Clusters[i].ID == clusterID {
+			st.Clusters[i].Bastion = bastion
+			_ = onboard.SaveState(m.paths, st)
+			return
+		}
+	}
 }

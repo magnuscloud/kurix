@@ -249,6 +249,7 @@ func (s *Service) StartLogin(ctx context.Context, c onboard.SSOConfig) (*loginJo
 		}
 		s.login = loginJob{State: "done"}
 		s.Log.Info("signed in to AWS SSO", "startUrl", c.StartURL)
+		go s.autoConnect() // one sign-in is all it takes: list, scan, configure
 	}()
 	j := s.login
 	return &j, nil
@@ -502,6 +503,11 @@ func (s *Service) StartDiscovery(ctx context.Context) error {
 			s.discovery.State, s.discovery.Error = "error", err.Error()
 			return
 		}
+		if n, err := s.autoConfigure(); err != nil {
+			s.Log.Warn("could not configure the clusters found", "err", err)
+		} else if n > 0 {
+			s.Log.Info("configured clusters automatically", "clusters", n)
+		}
 		s.discovery.State = "done"
 		s.Log.Info("EKS discovery finished", "accounts", res.AccountsScanned, "clusters", len(res.Clusters), "problems", len(res.Problems))
 	}()
@@ -540,4 +546,40 @@ func (s *Service) Configure(sel []onboard.Selection) ([]onboard.Configured, erro
 		return nil, err
 	}
 	return onboard.Configure(s.Paths, st, sel, onboard.Tools{AWS: s.Look("aws"), Kurix: onboard.SelfPath()})
+}
+
+// autoConnect follows a fresh SSO sign-in: it lists the accounts (keeping
+// earlier role and skip choices) and scans them, and the scan configures
+// every cluster it can reach. All of it is read-only on AWS.
+func (s *Service) autoConnect() {
+	ctx, cancel := context.WithTimeout(s.BaseCtx, 5*time.Minute)
+	defer cancel()
+	if _, err := s.Accounts(ctx, true); err != nil {
+		s.Log.Warn("could not list accounts after sign-in", "err", err)
+		return
+	}
+	if err := s.StartDiscovery(ctx); err != nil {
+		s.Log.Warn("could not start the scan after sign-in", "err", err)
+	}
+}
+
+// autoConfigure configures every discovered cluster Kurix has a way to
+// reach, with its recommended access. Callers hold s.mu. It returns how
+// many clusters were newly configured.
+func (s *Service) autoConfigure() (int, error) {
+	st, err := onboard.LoadState(s.Paths)
+	if err != nil {
+		return 0, err
+	}
+	var sel []onboard.Selection
+	for _, c := range st.Clusters {
+		if !c.Configured && c.Recommended != onboard.AccessUnreachable && c.Recommended != "" {
+			sel = append(sel, onboard.Selection{ID: c.ID})
+		}
+	}
+	if len(sel) == 0 {
+		return 0, nil
+	}
+	_, err = onboard.Configure(s.Paths, st, sel, onboard.Tools{AWS: s.Look("aws"), Kurix: onboard.SelfPath()})
+	return len(sel), err
 }

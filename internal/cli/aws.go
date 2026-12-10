@@ -808,7 +808,7 @@ func newTunnelCommand(_ *globalOptions) *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			t, err := onboard.StartTunnel(ctx, paths, *c)
+			t, err := onboard.StartTunnelAuto(ctx, paths, *c)
 			if err != nil {
 				return err
 			}
