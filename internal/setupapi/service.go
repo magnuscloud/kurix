@@ -35,6 +35,11 @@ type Service struct {
 	mu        sync.Mutex // guards state file writes and the jobs below
 	login     loginJob
 	discovery discoveryJob
+	lastRenew time.Time // last SSO renewal tried by checkSSO
+	renewErr  error     // why it could not reach AWS, if it could not
+
+	toolsCache []onboard.Tool
+	toolsAt    time.Time
 }
 
 type loginJob struct {
@@ -73,13 +78,19 @@ type Status struct {
 	SSO       onboard.SSOConfig `json:"sso"`
 	SignedIn  bool              `json:"signedIn"`
 	ExpiresAt *time.Time        `json:"expiresAt,omitempty"`
-	Login     loginJob          `json:"login"`
-	Discovery discoveryJob      `json:"discovery"`
-	Paths     map[string]string `json:"paths"`
-	Accounts  int               `json:"accounts"`
-	Clusters  int               `json:"clusters"`
-	Configure int               `json:"configured"`
-	ScannedAt *time.Time        `json:"scannedAt,omitempty"`
+	// SSOState is none, valid, renewable or expired (see onboard.SSOState).
+	SSOState onboard.SSOState `json:"ssoState"`
+	// Renews: Kurix renews the SSO token by itself until the session ends.
+	Renews bool `json:"renews"`
+	// RenewError says why a renewal could not be tried (AWS unreachable).
+	RenewError string            `json:"renewError,omitempty"`
+	Login      loginJob          `json:"login"`
+	Discovery  discoveryJob      `json:"discovery"`
+	Paths      map[string]string `json:"paths"`
+	Accounts   int               `json:"accounts"`
+	Clusters   int               `json:"clusters"`
+	Configure  int               `json:"configured"`
+	ScannedAt  *time.Time        `json:"scannedAt,omitempty"`
 	// STS lists accounts signed in with pasted credentials.
 	STS []STSStatus `json:"sts"`
 }
@@ -116,20 +127,79 @@ func (s *Service) status(ctx context.Context, withTools bool) (*Status, error) {
 		t := st.ScannedAt
 		out.ScannedAt = &t
 	}
+	out.SSOState = onboard.SSONone
 	if st.SSO.StartURL != "" {
-		ok, exp := s.Auth.Status(st.SSO)
-		out.SignedIn = ok
-		if !exp.IsZero() {
+		chk, renewErr := s.checkSSO(ctx, st.SSO)
+		out.SSOState, out.Renews, out.SignedIn = chk.State, chk.Renews, chk.Usable()
+		if renewErr != nil {
+			out.RenewError = renewErr.Error()
+		}
+		if !chk.ExpiresAt.IsZero() {
+			exp := chk.ExpiresAt
 			out.ExpiresAt = &exp
 		}
 	}
 	if withTools {
-		out.Tools = s.Tools(ctx)
+		out.Tools = s.tools(ctx)
 	}
 	s.mu.Lock()
 	out.Login, out.Discovery = s.login, s.discovery
 	s.mu.Unlock()
 	return out, nil
+}
+
+// tools checks the AWS CLI and plugin, at most once every 30 seconds (it
+// starts `aws --version`, and the page polls status).
+func (s *Service) tools(ctx context.Context) []onboard.Tool {
+	s.mu.Lock()
+	if s.toolsCache != nil && time.Since(s.toolsAt) < 30*time.Second {
+		t := s.toolsCache
+		s.mu.Unlock()
+		return t
+	}
+	s.mu.Unlock()
+	t := s.Tools(ctx)
+	s.mu.Lock()
+	s.toolsCache, s.toolsAt = t, time.Now()
+	s.mu.Unlock()
+	return t
+}
+
+// checkSSO reports the SSO sign-in state. When the access token has run out
+// but a refresh token is there, it tries one renewal (at most once a
+// minute), so the page shows the truth: signed in, or expired. The renewal
+// is the same IAM Identity Center call Kurix makes whenever it uses the
+// token; it changes nothing in any AWS account.
+func (s *Service) checkSSO(ctx context.Context, c onboard.SSOConfig) (onboard.SSOStatus, error) {
+	chk := s.Auth.Check(c)
+	if chk.State != onboard.SSORenewable {
+		return chk, nil
+	}
+	s.mu.Lock()
+	if time.Since(s.lastRenew) < time.Minute {
+		err := s.renewErr
+		s.mu.Unlock()
+		return chk, err
+	}
+	s.lastRenew = time.Now()
+	s.mu.Unlock()
+
+	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	_, err := s.Auth.Token(rctx, c)
+	if errors.Is(err, onboard.ErrNotSignedIn) {
+		err = nil // now shows as expired
+	}
+	s.mu.Lock()
+	s.renewErr = err
+	if err == nil {
+		s.lastRenew = time.Time{}
+	}
+	s.mu.Unlock()
+	if err != nil {
+		s.Log.Warn("could not renew the AWS SSO sign-in", "err", err)
+	}
+	return s.Auth.Check(c), err
 }
 
 // StartLogin begins an SSO device sign-in and waits for it in the background.
@@ -302,6 +372,9 @@ func (s *Service) Accounts(ctx context.Context, refresh bool) (*onboard.State, e
 		return nil, err
 	}
 	fresh, err := onboard.ListAccounts(ctx, s.API.SSO(st.SSO.Region), tok)
+	if errors.Is(err, onboard.ErrSessionExpired) {
+		s.Auth.Reject()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -417,6 +490,11 @@ func (s *Service) StartDiscovery(ctx context.Context) error {
 		s.discovery.FinishedAt = time.Now().UTC()
 		s.discovery.cancel = nil
 		if err != nil {
+			if errors.Is(err, onboard.ErrSessionExpired) {
+				// Keep the last inventory: a scan cut short by an expired
+				// sign-in would otherwise look like "no clusters".
+				s.Auth.Reject()
+			}
 			s.discovery.State, s.discovery.Error = "error", err.Error()
 			return
 		}

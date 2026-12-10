@@ -14,6 +14,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ssooidc"
+	oidctypes "github.com/aws/aws-sdk-go-v2/service/ssooidc/types"
 
 	"github.com/magnuscloud/kurix/internal/connect"
 	"github.com/magnuscloud/kurix/internal/kube"
@@ -186,5 +187,55 @@ func TestPasteSTSAddsAccountWithoutSSO(t *testing.T) {
 	}
 	if _, err := os.Stat(s.Paths.AWSCredentials); !os.IsNotExist(err) {
 		t.Error("credentials file should be removed")
+	}
+}
+
+type refusingOIDC struct{ fakeOIDC }
+
+func (refusingOIDC) CreateToken(context.Context, *ssooidc.CreateTokenInput, ...func(*ssooidc.Options)) (*ssooidc.CreateTokenOutput, error) {
+	return nil, &oidctypes.InvalidGrantException{Message: aws.String("session ended")}
+}
+
+type refusingFactory struct{ factory }
+
+func (refusingFactory) OIDC(string) onboard.OIDCAPI { return refusingOIDC{} }
+
+// An SSO token that ran out overnight, with a refresh token AWS no longer
+// accepts, must show as expired, not as signed in.
+func TestStatusShowsExpiredSSOSignIn(t *testing.T) {
+	s := newService(t)
+	s.Auth.API = refusingFactory{}
+	cfg := onboard.SSOConfig{StartURL: "https://acme.awsapps.com/start", Region: "eu-central-1"}
+	st, err := onboard.LoadState(s.Paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SSO = cfg
+	st.ScannedAt = time.Now().Add(-12 * time.Hour)
+	if err := onboard.SaveState(s.Paths, st); err != nil {
+		t.Fatal(err)
+	}
+	tok := onboard.CachedToken{StartURL: cfg.StartURL, Region: cfg.Region, AccessToken: "old",
+		ExpiresAt: time.Now().Add(-11 * time.Hour).UTC().Format(time.RFC3339),
+		ClientID:  "c", ClientSecret: "s", RefreshToken: "r",
+		RegistrationExpiresAt: time.Now().Add(80 * 24 * time.Hour).UTC().Format(time.RFC3339)}
+	b, _ := json.Marshal(tok)
+	if err := os.WriteFile(s.Auth.CacheFile, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := request(s.Handler(), http.MethodGet, Prefix+"aws/status?tools=0", "", nil)
+	var got Status
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err, rec.Body.String())
+	}
+	if got.SignedIn || got.SSOState != onboard.SSOExpired || got.ExpiresAt == nil {
+		t.Fatalf("status = signedIn %v state %s expires %v", got.SignedIn, got.SSOState, got.ExpiresAt)
+	}
+
+	// Listing accounts again says why, with a code the UI understands.
+	rec = request(s.Handler(), http.MethodGet, Prefix+"aws/accounts?refresh=1", "", nil)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "session_expired") {
+		t.Fatalf("accounts = %d %s", rec.Code, rec.Body)
 	}
 }

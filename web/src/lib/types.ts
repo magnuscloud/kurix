@@ -192,6 +192,12 @@ export interface SetupStatus {
   sso: SSOConfig;
   signedIn: boolean;
   expiresAt?: string;
+  /** none, valid, renewable (Kurix renews it on use) or expired. */
+  ssoState: "none" | "valid" | "renewable" | "expired";
+  /** Kurix renews the SSO token by itself until the session ends. */
+  renews: boolean;
+  /** Why a renewal could not reach AWS, if it could not. */
+  renewError?: string;
   login: LoginJob;
   discovery: DiscoveryJob;
   paths: Record<string, string>;

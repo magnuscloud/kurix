@@ -3,6 +3,7 @@ package onboard
 import (
 	"context"
 	"crypto/sha1" //nolint:gosec // the AWS CLI names its SSO cache files by SHA-1; not used for security
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -21,6 +23,19 @@ import (
 
 // ErrNotSignedIn means there is no usable SSO token: sign in first.
 var ErrNotSignedIn = errors.New("not signed in to AWS (use Connect AWS in the UI, or run `kurix aws login` or `kurix aws sts`)")
+
+// ErrSessionExpired means there was an SSO sign-in, but it has run out (or
+// AWS no longer accepts it) and cannot be renewed. errors.Is(err,
+// ErrNotSignedIn) is also true for it.
+var ErrSessionExpired error = sessionExpired{}
+
+type sessionExpired struct{}
+
+func (sessionExpired) Error() string {
+	return "your AWS SSO sign-in has expired: sign in again (Sign in again in Connect AWS, or run `kurix aws login`)"
+}
+
+func (sessionExpired) Is(target error) bool { return target == ErrNotSignedIn }
 
 var regionRE = regexp.MustCompile(`^[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d$`)
 
@@ -101,6 +116,65 @@ type Auth struct {
 	CacheFile string // TokenCachePath(SessionName) by default
 	Now       func() time.Time
 	Sleep     func(context.Context, time.Duration) error
+
+	mu   sync.Mutex
+	dead map[string]bool // tokens AWS refused to renew or accept, by fingerprint
+}
+
+// SSOState says how usable the cached SSO sign-in is.
+type SSOState string
+
+const (
+	// SSONone: no sign-in for this portal (never signed in, or signed out).
+	SSONone SSOState = "none"
+	// SSOValid: the access token is good for at least two more minutes.
+	SSOValid SSOState = "valid"
+	// SSORenewable: the access token has run out (or nearly), but there is
+	// a refresh token that has not been tried yet.
+	SSORenewable SSOState = "renewable"
+	// SSOExpired: the sign-in ran out and cannot be renewed: sign in again.
+	SSOExpired SSOState = "expired"
+)
+
+// SSOStatus is the state of the cached sign-in, read without any AWS call.
+type SSOStatus struct {
+	State     SSOState  `json:"state"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	// Renews is true when Kurix can renew the access token by itself (until
+	// the user's IAM Identity Center session ends, which AWS does not say).
+	Renews bool `json:"renews"`
+}
+
+// Usable reports whether the sign-in can be used (perhaps after a renewal).
+func (s SSOStatus) Usable() bool { return s.State == SSOValid || s.State == SSORenewable }
+
+func fingerprint(t *CachedToken) string {
+	sum := sha256.Sum256([]byte(t.AccessToken + "\x00" + t.RefreshToken + "\x00" + t.ExpiresAt))
+	return hex.EncodeToString(sum[:8])
+}
+
+func (a *Auth) isDead(t *CachedToken) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.dead[fingerprint(t)]
+}
+
+func (a *Auth) markDead(t *CachedToken) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.dead == nil {
+		a.dead = map[string]bool{}
+	}
+	a.dead[fingerprint(t)] = true
+}
+
+// Reject records that AWS refused the cached sign-in (for example
+// UnauthorizedException after the SSO session ended or was revoked), so it
+// shows as expired until the user signs in again.
+func (a *Auth) Reject() {
+	if t, err := a.load(); err == nil {
+		a.markDead(t)
+	}
 }
 
 // NewAuth returns an Auth that uses the AWS CLI's token cache.
@@ -236,6 +310,9 @@ func (a *Auth) load() (*CachedToken, error) {
 }
 
 func (a *Auth) save(t *CachedToken) error {
+	a.mu.Lock()
+	delete(a.dead, fingerprint(t)) // a new sign-in or renewal is good again
+	a.mu.Unlock()
 	b, err := json.Marshal(t)
 	if err != nil {
 		return err
@@ -253,11 +330,14 @@ func (a *Auth) Token(ctx context.Context, c SSOConfig) (*CachedToken, error) {
 	if c.StartURL != "" && !strings.EqualFold(strings.TrimRight(t.StartURL, "/#"), strings.TrimRight(c.StartURL, "/#")) {
 		return nil, ErrNotSignedIn
 	}
+	if a.isDead(t) {
+		return nil, ErrSessionExpired
+	}
 	if a.now().Add(2 * time.Minute).Before(t.expiry()) {
 		return t, nil
 	}
-	if t.RefreshToken == "" || t.ClientID == "" || !a.now().Before(t.registrationExpiry()) {
-		return nil, ErrNotSignedIn
+	if !a.renews(t) {
+		return nil, ErrSessionExpired
 	}
 	out, err := a.API.OIDC(t.Region).CreateToken(ctx, &ssooidc.CreateTokenInput{
 		ClientId:     aws.String(t.ClientID),
@@ -266,7 +346,15 @@ func (a *Auth) Token(ctx context.Context, c SSOConfig) (*CachedToken, error) {
 		RefreshToken: aws.String(t.RefreshToken),
 	})
 	if err != nil {
-		return nil, ErrNotSignedIn
+		if errCode(err) == "" {
+			// No answer from AWS (network, proxy, timeout): the sign-in may
+			// still be good, so do not call it expired.
+			return nil, fmt.Errorf("could not reach AWS IAM Identity Center in %s to renew the sign-in: %s", t.Region, errText(err))
+		}
+		// AWS answered and refused (the session ended, was revoked, or the
+		// refresh token expired).
+		a.markDead(t)
+		return nil, ErrSessionExpired
 	}
 	t.AccessToken = aws.ToString(out.AccessToken)
 	t.ExpiresAt = a.now().Add(time.Duration(out.ExpiresIn) * time.Second).UTC().Format(timeFormat)
@@ -279,18 +367,38 @@ func (a *Auth) Token(ctx context.Context, c SSOConfig) (*CachedToken, error) {
 	return t, nil
 }
 
-// Status reports whether a valid token is cached, without refreshing it.
-func (a *Auth) Status(c SSOConfig) (signedIn bool, expiresAt time.Time) {
+func (a *Auth) renews(t *CachedToken) bool {
+	return t.RefreshToken != "" && t.ClientID != "" && a.now().Before(t.registrationExpiry())
+}
+
+// Check reports the state of the cached sign-in for the portal, without
+// calling AWS.
+func (a *Auth) Check(c SSOConfig) SSOStatus {
 	t, err := a.load()
 	if err != nil {
-		return false, time.Time{}
+		return SSOStatus{State: SSONone}
 	}
 	if c.StartURL != "" && !strings.EqualFold(strings.TrimRight(t.StartURL, "/#"), strings.TrimRight(c.StartURL, "/#")) {
-		return false, time.Time{}
+		return SSOStatus{State: SSONone}
 	}
-	e := t.expiry()
-	refreshable := t.RefreshToken != "" && a.now().Before(t.registrationExpiry())
-	return a.now().Before(e) || refreshable, e
+	out := SSOStatus{ExpiresAt: t.expiry(), Renews: a.renews(t)}
+	switch {
+	case a.isDead(t):
+		out.State, out.Renews = SSOExpired, false
+	case a.now().Add(2 * time.Minute).Before(out.ExpiresAt):
+		out.State = SSOValid
+	case out.Renews:
+		out.State = SSORenewable
+	default:
+		out.State = SSOExpired
+	}
+	return out
+}
+
+// Status reports whether a usable token is cached, without refreshing it.
+func (a *Auth) Status(c SSOConfig) (signedIn bool, expiresAt time.Time) {
+	s := a.Check(c)
+	return s.Usable(), s.ExpiresAt
 }
 
 // Logout removes the cached token.

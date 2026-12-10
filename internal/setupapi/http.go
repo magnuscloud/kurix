@@ -197,7 +197,10 @@ func reply(w http.ResponseWriter, v any, err error) {
 	if err != nil {
 		status := http.StatusBadRequest
 		code := ""
-		if errors.Is(err, onboard.ErrNotSignedIn) {
+		switch {
+		case errors.Is(err, onboard.ErrSessionExpired):
+			status, code = http.StatusUnauthorized, "session_expired"
+		case errors.Is(err, onboard.ErrNotSignedIn):
 			status, code = http.StatusUnauthorized, "not_signed_in"
 		}
 		writeJSON(w, status, map[string]string{"error": err.Error(), "code": code})

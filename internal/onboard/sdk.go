@@ -89,6 +89,10 @@ func (r roleCredentials) Retrieve(ctx context.Context) (aws.Credentials, error) 
 		AccessToken: aws.String(tok), AccountId: aws.String(r.accountID), RoleName: aws.String(r.role),
 	})
 	if err != nil {
+		if errCode(err) == "UnauthorizedException" {
+			// The SSO session ended or was revoked before the token's expiry.
+			return aws.Credentials{}, ErrSessionExpired
+		}
 		return aws.Credentials{}, fmt.Errorf("role %s in %s: %w", r.role, r.accountID, err)
 	}
 	c := out.RoleCredentials

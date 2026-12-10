@@ -269,10 +269,26 @@ func newAWSStatusCommand() *cobra.Command {
 			if st.SSO.StartURL == "" {
 				p.row("SSO", "not set up (kurix aws login --start-url ... --region ...)")
 			} else {
-				ok, exp := e.auth.Status(st.SSO)
+				chk := e.auth.Check(st.SSO)
+				if chk.State == onboard.SSORenewable {
+					// Try the renewal, so the answer is signed in or expired.
+					if _, err := e.auth.Token(cmd.Context(), st.SSO); err != nil && !errors.Is(err, onboard.ErrNotSignedIn) {
+						p.row("SSO renewal", err.Error())
+					}
+					chk = e.auth.Check(st.SSO)
+				}
+				exp := chk.ExpiresAt.Local().Format(time.RFC1123)
 				state := "signed out"
-				if ok {
-					state = "signed in, token until " + exp.Local().Format(time.RFC1123)
+				switch chk.State {
+				case onboard.SSOValid:
+					state = "signed in, token until " + exp
+					if chk.Renews {
+						state += " (renews automatically while the SSO session lasts)"
+					}
+				case onboard.SSORenewable:
+					state = "signed in, token renewal pending"
+				case onboard.SSOExpired:
+					state = "EXPIRED (" + exp + "); run kurix aws login again"
 				}
 				p.row("SSO", st.SSO.StartURL+" ("+st.SSO.Region+")", state)
 			}
