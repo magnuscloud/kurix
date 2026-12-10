@@ -167,8 +167,15 @@ func (a *run) index() {
 		d := &s.statefulSets[i]
 		a.workloads = append(a.workloads, workload{Resource{"StatefulSet", d.Namespace, d.Name}, &d.Spec.Template.Spec, d.Spec.Template.Labels})
 	}
+	idleDS := 0
 	for i := range s.daemonSets {
 		d := &s.daemonSets[i]
+		// A DaemonSet that schedules no pod (for example a Windows agent
+		// on a Linux-only cluster) runs nothing to assess.
+		if d.Status.DesiredNumberScheduled == 0 && d.Status.ObservedGeneration > 0 {
+			idleDS++
+			continue
+		}
 		a.workloads = append(a.workloads, workload{Resource{"DaemonSet", d.Namespace, d.Name}, &d.Spec.Template.Spec, d.Spec.Template.Labels})
 	}
 	for i := range s.cronJobs {
@@ -182,6 +189,9 @@ func (a *run) index() {
 			continue
 		}
 		a.workloads = append(a.workloads, workload{Resource{"Job", d.Namespace, d.Name}, &d.Spec.Template.Spec, d.Spec.Template.Labels})
+	}
+	if idleDS > 0 {
+		a.notes = append(a.notes, fmt.Sprintf("%s that schedule no pods on this cluster's nodes were not assessed.", plural(idleDS, "DaemonSet", "DaemonSets")))
 	}
 	known := map[string]bool{}
 	for _, w := range a.workloads {

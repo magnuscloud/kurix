@@ -38,8 +38,10 @@ func sevTone(s assess.Severity) string {
 // every finding and the list of checks; otherwise only High and Medium
 // findings get their evidence.
 func assessBlocks(d *Doc, a *assess.Report, level int, full bool) {
-	d.p(fmt.Sprintf("Generated %s · %d namespaces, %d workloads, %d Services, %d Ingresses, %d NetworkPolicies, %d role bindings assessed",
-		stamp(a.GeneratedAt), a.Scanned.Namespaces, a.Scanned.Workloads, a.Scanned.Services, a.Scanned.Ingresses, a.Scanned.NetworkPolicies, a.Scanned.RoleBindings))
+	sc := a.Scanned
+	d.p(fmt.Sprintf("Generated %s · %s, %s, %s, %s, %s, %s assessed", stamp(a.GeneratedAt),
+		count(sc.Namespaces, "namespace", "namespaces"), count(sc.Workloads, "workload", "workloads"), count(sc.Services, "Service", "Services"),
+		count(sc.Ingresses, "Ingress", "Ingresses"), count(sc.NetworkPolicies, "NetworkPolicy", "NetworkPolicies"), count(sc.RoleBindings, "role binding", "role bindings")))
 	t := "healthy"
 	switch {
 	case a.Counts.High > 0:
@@ -115,4 +117,11 @@ func assessBlocks(d *Doc, a *assess.Report, level int, full bool) {
 			d.li(0, n)
 		}
 	}
+}
+
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }

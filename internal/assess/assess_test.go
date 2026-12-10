@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -231,5 +232,30 @@ func TestDemoFleet(t *testing.T) {
 	}
 	if r := got["kurix-demo-prod-eu"]; r == nil || find(r, "SEC-01", "Deployment shop/log-shipper") == nil {
 		t.Error("prod-eu should report the privileged log shipper")
+	}
+}
+
+func TestIdleDaemonSetsAndHostNetworkPods(t *testing.T) {
+	ds := func(name string, desired int32) *appsv1.DaemonSet {
+		yes := true
+		return &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: name},
+			Spec: appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+				Containers: []corev1.Container{{Name: "a", Image: "a:1", SecurityContext: &corev1.SecurityContext{Privileged: &yes}}}}}},
+			Status: appsv1.DaemonSetStatus{DesiredNumberScheduled: desired, ObservedGeneration: 1}}
+	}
+	pod := func(name string, host bool) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: name}, Spec: corev1.PodSpec{HostNetwork: host,
+			Containers: []corev1.Container{{Name: "a", Image: "a:1"}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+	}
+	r := run(t, fake.NewSimpleClientset(ds("linux-agent", 2), ds("windows-agent", 0), pod("p1", false), pod("p2", true)), assess.Options{})
+	if find(r, "SEC-01", "DaemonSet agents/linux-agent") == nil || find(r, "SEC-01", "DaemonSet agents/windows-agent") != nil {
+		t.Error("a DaemonSet that schedules no pods should not be assessed")
+	}
+	f := find(r, "NET-15", "Namespace agents")
+	if f == nil || !strings.Contains(f.Message, "1 pod accepts") || !strings.Contains(strings.Join(f.Evidence, "|"), "1 pod with hostNetwork not counted") {
+		t.Errorf("NET-15: %+v", f)
+	}
+	if f := find(r, "SEC-01", "DaemonSet agents/linux-agent"); f == nil || !strings.HasPrefix(f.Message, "1 container runs") {
+		t.Errorf("SEC-01 wording: %+v", f)
 	}
 }

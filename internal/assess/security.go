@@ -112,7 +112,7 @@ func (a *run) security() {
 			}
 		}
 		if len(priv) > 0 {
-			a.add("SEC-01", "", res, fmt.Sprintf("%s runs privileged, with full access to the node's devices and kernel.", plural(len(priv), "container", "containers")),
+			a.add("SEC-01", "", res, fmt.Sprintf("%s privileged, with full access to the node's devices and kernel.", plural(len(priv), "container runs", "containers run")),
 				priv, "Remove privileged: true; grant only the specific capability the container needs.", cmd)
 		}
 		var host []string

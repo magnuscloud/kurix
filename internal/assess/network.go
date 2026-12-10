@@ -439,9 +439,14 @@ func (a *run) policies() {
 		byNS[p.Namespace] = append(byNS[p.Namespace], p)
 	}
 	podsByNS := map[string][]*corev1.Pod{}
+	hostNet := map[string]int{}
 	for i := range a.s.pods {
 		p := &a.s.pods[i]
-		if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed || p.Spec.HostNetwork {
+		if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if p.Spec.HostNetwork {
+			hostNet[p.Namespace]++
 			continue
 		}
 		podsByNS[p.Namespace] = append(podsByNS[p.Namespace], p)
@@ -456,9 +461,13 @@ func (a *run) policies() {
 			continue
 		}
 		if len(byNS[ns]) == 0 {
+			ev := []string{"NetworkPolicies in " + ns + ": 0"}
+			if n := hostNet[ns]; n > 0 {
+				ev = append(ev, fmt.Sprintf("%s with hostNetwork not counted (NetworkPolicy does not apply to them)", plural(n, "pod", "pods")))
+			}
 			a.add("NET-15", "", Resource{Kind: "Namespace", Name: ns},
 				fmt.Sprintf("No NetworkPolicy exists in %s, so its %s traffic from any pod in the cluster.", ns, plural(len(podsByNS[ns]), "pod accepts", "pods accept")),
-				[]string{"NetworkPolicies in " + ns + ": 0"},
+				ev,
 				"Add a default-deny ingress policy and allow only the traffic each app needs.", "")
 		}
 	}
