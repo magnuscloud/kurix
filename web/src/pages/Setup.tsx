@@ -34,13 +34,18 @@ export function Setup() {
   const busy =
     st?.login.state === "pending" || st?.discovery.state === "running";
   useEffect(() => {
-    if (!busy) return;
-    const id = window.setInterval(status.reload, 1500);
+    // Quickly while something runs; otherwise every 30 s, so an expiring
+    // or expired sign-in shows without reloading the page.
+    const id = window.setInterval(status.reload, busy ? 1500 : 30_000);
     return () => window.clearInterval(id);
   }, [busy, status.reload]);
 
-  // Either sign-in unlocks the next steps: SSO, or pasted STS credentials.
-  const signedIn = !!st?.signedIn || (st?.sts?.length ?? 0) > 0;
+  // Either sign-in unlocks the next steps: SSO, or pasted STS credentials
+  // that have not run out.
+  const signedIn = !!st && usableSignIn(st);
+  // After a sign-in runs out, the last account list and discovery stay on
+  // screen, marked as out of date, until the user signs in again.
+  const stale = !!st && !signedIn && (st.accounts > 0 || !!st.scannedAt);
   const [inventoryTick, setInventoryTick] = useState(0);
   const discoveryState = st?.discovery.state;
   useEffect(() => {
@@ -68,10 +73,13 @@ export function Setup() {
       {st && (
         <>
           <SignInStep st={st} onChange={status.reload} />
-          {signedIn && <AccountsStep st={st} onStarted={status.reload} />}
-          {signedIn && (
+          {(signedIn || stale) && (
+            <AccountsStep st={st} stale={stale} onStarted={status.reload} />
+          )}
+          {(signedIn || stale) && (
             <DiscoveryStep
               st={st}
+              stale={stale}
               inventoryTick={inventoryTick}
               onCancel={status.reload}
             />
@@ -90,24 +98,63 @@ export function Setup() {
   );
 }
 
+/** How long before a sign-in runs out Kurix starts to warn. */
+const WARN_MS = 15 * 60_000;
+
+function usableSignIn(st: SetupStatus): boolean {
+  return st.signedIn || (st.sts ?? []).some((a) => !a.expired);
+}
+
+function minutesLeft(iso?: string): number | undefined {
+  if (!iso) return undefined;
+  return Math.max(
+    0,
+    Math.round((new Date(iso).getTime() - Date.now()) / 60_000),
+  );
+}
+
+function expiringSoon(iso?: string): boolean {
+  if (!iso) return false;
+  const left = new Date(iso).getTime() - Date.now();
+  return left > 0 && left < WARN_MS;
+}
+
+/** The SSO sign-in runs out soon and Kurix cannot renew it by itself. */
+function ssoExpiringSoon(st: SetupStatus): boolean {
+  return st.ssoState === "valid" && !st.renews && expiringSoon(st.expiresAt);
+}
+
+type StepState = "done" | "warn" | "expired" | "stale";
+
 function Step({
   n,
   title,
   done,
+  state,
+  note,
   children,
 }: {
   n: number;
   title: string;
   done?: boolean;
+  state?: StepState;
+  note?: string;
   children: ReactNode;
 }) {
+  const s: StepState | undefined = state ?? (done ? "done" : undefined);
+  const mark = s === "done" ? "✓" : s === "warn" || s === "expired" ? "!" : n;
   return (
-    <div className="card step">
+    <div className={`card step${s ? ` step-${s}` : ""}`}>
       <h2>
-        <span className={`step-num${done ? " done" : ""}`}>
-          {done ? "✓" : n}
-        </span>
+        <span className={`step-num${s ? ` ${s}` : ""}`}>{mark}</span>
         {title}
+        {note && (
+          <span
+            className={`badge ${s === "expired" ? "badge-critical" : "badge-warning"} step-note`}
+          >
+            {note}
+          </span>
+        )}
       </h2>
       <div className="step-body">{children}</div>
     </div>
@@ -136,8 +183,32 @@ function SignInStep({
   const [method, setMethod] = useState<"sso" | "sts">(
     !st.sso.startUrl && sts.length > 0 ? "sts" : "sso",
   );
+  const ok = usableSignIn(st);
+  const ssoExpired = st.ssoState === "expired";
+  const stsExpired = sts.length > 0 && sts.every((a) => a.expired);
+  const soon =
+    ssoExpiringSoon(st) ||
+    sts.some((a) => !a.expired && expiringSoon(a.expiresAt));
+  const state: StepState | undefined = ok
+    ? soon
+      ? "warn"
+      : "done"
+    : ssoExpired || stsExpired
+      ? "expired"
+      : undefined;
   return (
-    <Step n={1} title="Sign in to AWS" done={st.signedIn || sts.length > 0}>
+    <Step
+      n={1}
+      title="Sign in to AWS"
+      state={state}
+      note={
+        state === "expired"
+          ? "Sign-in expired"
+          : state === "warn"
+            ? "Expires soon"
+            : undefined
+      }
+    >
       <Tools st={st} />
       <div className="tabs" role="tablist">
         <button
@@ -147,7 +218,7 @@ function SignInStep({
           className={method === "sso" ? "active" : ""}
           onClick={() => setMethod("sso")}
         >
-          AWS SSO{st.signedIn ? " ✓" : ""}
+          AWS SSO{st.signedIn ? " ✓" : ssoExpired ? " (expired)" : ""}
         </button>
         <button
           type="button"
@@ -156,7 +227,10 @@ function SignInStep({
           className={method === "sts" ? "active" : ""}
           onClick={() => setMethod("sts")}
         >
-          Paste STS credentials{sts.length > 0 ? ` (${sts.length})` : ""}
+          Paste STS credentials
+          {sts.length > 0
+            ? ` (${sts.length}${stsExpired ? ", expired" : ""})`
+            : ""}
         </button>
       </div>
       {method === "sso" ? (
@@ -224,6 +298,11 @@ function STSSignIn({
                   {a.expired ? (
                     <span className="badge badge-critical">
                       Expired: paste fresh credentials
+                    </span>
+                  ) : expiringSoon(a.expiresAt) ? (
+                    <span className="badge badge-warning">
+                      Expires in {minutesLeft(a.expiresAt)} min: paste fresh
+                      credentials soon
                     </span>
                   ) : a.expiresAt ? (
                     <span className="muted small">
@@ -315,17 +394,16 @@ function SSOSignIn({
 
   const valid = looksLikeStartUrl(startUrl) && looksLikeRegion(region);
 
-  const signIn = async () => {
+  const signIn = async (
+    c = { startUrl: startUrl.trim(), region: region.trim() },
+  ) => {
     setError(undefined);
     setWorking(true);
     // Open the tab now, while this is still the user's click, so the
     // browser does not block it; point it at AWS once the code is ready.
     const tab = window.open("", "_blank");
     try {
-      const j = await setup.login({
-        startUrl: startUrl.trim(),
-        region: region.trim(),
-      });
+      const j = await setup.login(c);
       if (tab && j.device) {
         tab.opener = null;
         tab.location.href = j.device.verificationUriComplete;
@@ -350,17 +428,66 @@ function SSOSignIn({
     onChange();
   };
 
+  const expired = st.ssoState === "expired";
+  const soon = ssoExpiringSoon(st);
+  const again = () => void signIn({ ...st.sso });
+
   return (
     <>
+      {expired && !editing && !pending && (
+        <div className="expired-box" role="alert">
+          <div className="row">
+            <p>
+              <strong>Your AWS sign-in has expired.</strong> Kurix was signed in
+              to <strong>{st.sso.startUrl}</strong> ({st.sso.region})
+              {st.expiresAt && (
+                <> until {new Date(st.expiresAt).toLocaleString()}</>
+              )}
+              . The accounts and clusters below are from your last sign-in; sign
+              in again to list accounts, scan, or connect.
+            </p>
+            <div className="actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={again}
+                disabled={working}
+              >
+                {working ? "Starting…" : "Sign in again"}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setEditing(true)}
+              >
+                Change
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => act(setup.logout)}
+              >
+                Sign out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {st.signedIn && !editing && !pending && (
         <div className="row">
           <p>
             Signed in to <strong>{st.sso.startUrl}</strong> ({st.sso.region})
-            {st.expiresAt && (
-              <span className="muted">
-                {" "}
-                · token valid until {new Date(st.expiresAt).toLocaleString()}
-              </span>
+            {st.ssoState === "renewable" ? (
+              <span className="muted"> · renewing the token…</span>
+            ) : (
+              st.expiresAt && (
+                <span className="muted">
+                  {" "}
+                  · token valid until {new Date(st.expiresAt).toLocaleString()}
+                  {st.renews &&
+                    ", renewed automatically until your AWS SSO session ends"}
+                </span>
+              )
             )}
           </p>
           <div className="actions">
@@ -381,7 +508,29 @@ function SSOSignIn({
           </div>
         </div>
       )}
-      {(!st.signedIn || editing) && !pending && (
+      {soon && !editing && !pending && (
+        <div className="warn-box" role="status">
+          <span>
+            Your AWS sign-in expires in {minutesLeft(st.expiresAt)} min, and
+            Kurix cannot renew it. Sign in again now to keep working without
+            interruption.
+          </span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={again}
+            disabled={working}
+          >
+            {working ? "Starting…" : "Sign in again"}
+          </button>
+        </div>
+      )}
+      {st.renewError && !pending && (
+        <p className="muted small">
+          Could not renew the sign-in just now: {st.renewError}
+        </p>
+      )}
+      {((!st.signedIn && !expired) || editing) && !pending && (
         <form
           className="form-row"
           onSubmit={(e) => {
@@ -418,7 +567,7 @@ function SSOSignIn({
           >
             {working ? "Starting…" : "Sign in"}
           </button>
-          {st.signedIn && (
+          {(st.signedIn || expired) && (
             <button
               type="button"
               className="btn"
@@ -429,7 +578,7 @@ function SSOSignIn({
           )}
         </form>
       )}
-      {!st.signedIn && !pending && (
+      {!st.signedIn && !expired && !pending && (
         <p className="muted small">
           The start URL is your AWS access portal (the page you sign in to AWS
           from). The region is where your organisation runs IAM Identity Center;
@@ -509,9 +658,11 @@ interface Choice {
 
 function AccountsStep({
   st,
+  stale,
   onStarted,
 }: {
   st: SetupStatus;
+  stale: boolean;
   onStarted: () => void;
 }) {
   const [refresh, setRefresh] = useState(0);
@@ -520,6 +671,8 @@ function AccountsStep({
     [
       refresh,
       st.sso.startUrl,
+      // Signing in again loads the list again, so step 2 picks up again.
+      st.ssoState === "expired" || st.ssoState === "none" ? "out" : "in",
       (st.sts ?? []).map((a) => a.accountId + a.expiresAt).join(),
     ],
     0,
@@ -592,12 +745,21 @@ function AccountsStep({
     <Step
       n={2}
       title="Choose accounts and roles"
-      done={st.clusters > 0 || !!st.scannedAt}
+      done={!stale && (st.clusters > 0 || !!st.scannedAt)}
+      state={stale ? "stale" : undefined}
+      note={stale ? "From your last sign-in" : undefined}
     >
       {accounts.loading && !accounts.data && (
         <p className="muted">Listing your AWS accounts and roles…</p>
       )}
-      <ErrorLine error={accounts.error} />
+      {stale ? (
+        <p className="muted">
+          Sign in again (step 1) to list your accounts again or start a new
+          scan. The list below is what Kurix saw last time.
+        </p>
+      ) : (
+        <ErrorLine error={accounts.error} />
+      )}
       {accounts.data && (
         <>
           <div className="form-row">
@@ -619,7 +781,7 @@ function AccountsStep({
               type="button"
               className="btn"
               onClick={() => setRefresh((n) => n + 1)}
-              disabled={accounts.loading}
+              disabled={accounts.loading || stale}
             >
               {accounts.loading ? "Listing…" : "Refresh list"}
             </button>
@@ -726,7 +888,7 @@ function AccountsStep({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={running || chosen.length === 0 || badRegion}
+              disabled={running || stale || chosen.length === 0 || badRegion}
               onClick={discover}
             >
               {running
@@ -755,10 +917,12 @@ type Choices = Record<
 
 function DiscoveryStep({
   st,
+  stale,
   inventoryTick,
   onCancel,
 }: {
   st: SetupStatus;
+  stale: boolean;
   inventoryTick: number;
   onCancel: () => void;
 }) {
@@ -767,8 +931,16 @@ function DiscoveryStep({
   const p = d.progress;
   const running = d.state === "running";
 
-  if (!running && d.state !== "error" && inv.data?.scannedAt)
-    return <InventoryView inv={inv.data} />;
+  // Keep the last inventory on screen when a new scan fails (for example
+  // because the sign-in ran out part way): it is still the best we know.
+  if (!running && inv.data?.scannedAt)
+    return (
+      <InventoryView
+        inv={inv.data}
+        stale={stale}
+        error={d.state === "error" ? d.error : undefined}
+      />
+    );
   return (
     <>
       <Step n={3} title="Discover EKS clusters and bastion hosts">
@@ -812,7 +984,15 @@ function DiscoveryStep({
   );
 }
 
-function InventoryView({ inv }: { inv: Inventory }) {
+function InventoryView({
+  inv,
+  stale,
+  error: scanError,
+}: {
+  inv: Inventory;
+  stale: boolean;
+  error?: string;
+}) {
   const clusters = useMemo(() => inv.clusters ?? [], [inv.clusters]);
   const [choices, setChoices] = useState<Choices>({});
   const [result, setResult] = useState<{
@@ -862,7 +1042,26 @@ function InventoryView({ inv }: { inv: Inventory }) {
 
   return (
     <>
-      <Step n={3} title="Discover EKS clusters and bastion hosts" done>
+      <Step
+        n={3}
+        title="Discover EKS clusters and bastion hosts"
+        done={!stale}
+        state={stale ? "stale" : undefined}
+        note={stale ? "Out of date" : undefined}
+      >
+        {stale && (
+          <p className="stale-line">
+            These results are from {new Date(inv.scannedAt!).toLocaleString()},
+            before your AWS sign-in expired. They are shown for reference; sign
+            in again to scan again or configure access.
+          </p>
+        )}
+        {scanError && (
+          <div className="alert" role="alert">
+            The last scan did not finish: {scanError}. The results below are
+            from the scan before it.
+          </div>
+        )}
         <p>
           Found <strong>{clusters.length}</strong> EKS cluster
           {clusters.length === 1 ? "" : "s"} in{" "}
@@ -935,13 +1134,21 @@ function InventoryView({ inv }: { inv: Inventory }) {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={saving || selected.length === 0 || problems.length > 0}
+            disabled={
+              saving || stale || selected.length === 0 || problems.length > 0
+            }
             onClick={configure}
           >
             {saving
               ? "Writing…"
               : `Configure ${selected.length} cluster${selected.length === 1 ? "" : "s"}`}
           </button>
+          {stale && (
+            <span className="muted small">
+              Sign in again first: connecting to these clusters needs a valid
+              AWS sign-in.
+            </span>
+          )}
           {problems.length > 0 && (
             <span className="muted small">
               {problems[0][0].name}: {problems[0][1]}

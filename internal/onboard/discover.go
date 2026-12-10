@@ -2,11 +2,13 @@ package onboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -39,6 +41,16 @@ type Discoverer struct {
 	Progress       func(Progress)
 	// STS gives the credentials of accounts signed in with pasted keys.
 	STS func(accountID string) aws.CredentialsProvider
+
+	expired atomic.Bool // the SSO sign-in ran out during the scan
+}
+
+// noteAuth records an SSO sign-in that ran out, so the run stops with
+// ErrSessionExpired instead of saving a result where every account failed.
+func (d *Discoverer) noteAuth(err error) {
+	if errors.Is(err, ErrNotSignedIn) {
+		d.expired.Store(true)
+	}
 }
 
 // Result is what one discovery run found.
@@ -117,6 +129,9 @@ func (d *Discoverer) Run(ctx context.Context, accounts []Account) (*Result, erro
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if d.expired.Load() {
+		return nil, ErrSessionExpired
+	}
 	sort.Slice(res.Clusters, func(i, j int) bool {
 		a, b := res.Clusters[i], res.Clusters[j]
 		if a.AccountName != b.AccountName {
@@ -153,6 +168,7 @@ func (d *Discoverer) scanAccount(ctx context.Context, a Account, workers int) ([
 		// region that is always on.
 		out, err := d.API.EC2(accountConfig("us-east-1", creds)).DescribeRegions(ctx)
 		if err != nil {
+			d.noteAuth(err)
 			return nil, []Problem{problem("", "could not list enabled regions ("+errText(err)+"); pick regions to scan instead")}, 0
 		}
 		regions = append(regions, out...)
@@ -192,6 +208,7 @@ func (d *Discoverer) scanRegion(ctx context.Context, a Account, region string, c
 	for {
 		out, err := api.ListClusters(ctx, &eks.ListClustersInput{NextToken: next})
 		if err != nil {
+			d.noteAuth(err)
 			// Regions an SCP blocks or that are not enabled are common and
 			// not worth alarming anyone about.
 			switch errCode(err) {

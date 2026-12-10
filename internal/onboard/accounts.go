@@ -47,6 +47,9 @@ func ListAccounts(ctx context.Context, api SSOAPI, token string) ([]Account, err
 	for {
 		out, err := api.ListAccounts(ctx, &sso.ListAccountsInput{AccessToken: aws.String(token), MaxResults: aws.Int32(100), NextToken: next})
 		if err != nil {
+			if errCode(err) == "UnauthorizedException" {
+				return nil, ErrSessionExpired
+			}
 			return nil, fmt.Errorf("listing AWS accounts: %s", errText(err))
 		}
 		for _, a := range out.AccountList {
@@ -73,7 +76,9 @@ func ListAccounts(ctx context.Context, api SSOAPI, token string) ([]Account, err
 				out, err := api.ListAccountRoles(ctx, &sso.ListAccountRolesInput{AccessToken: aws.String(token), AccountId: aws.String(a.ID), MaxResults: aws.Int32(100), NextToken: next})
 				if err != nil {
 					mu.Lock()
-					if firstErr == nil {
+					if errCode(err) == "UnauthorizedException" {
+						firstErr = ErrSessionExpired
+					} else if firstErr == nil {
 						firstErr = fmt.Errorf("listing roles in %s: %s", a.ID, errText(err))
 					}
 					mu.Unlock()

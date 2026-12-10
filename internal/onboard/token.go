@@ -75,7 +75,11 @@ func EKSToken(ctx context.Context, p Paths, awsCLI, cluster, region string, env 
 	hideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("aws eks get-token: %v: %s", err, strings.TrimSpace(stderr.String()))
+		msg := strings.TrimSpace(stderr.String())
+		if ssoExpiredText(msg) {
+			return nil, fmt.Errorf("%w (aws eks get-token: %s)", ErrSessionExpired, msg)
+		}
+		return nil, fmt.Errorf("aws eks get-token: %v: %s", err, msg)
 	}
 	var c execCredential
 	if json.Unmarshal(out, &c) == nil && c.Status.Token != "" {
@@ -115,4 +119,16 @@ func ClusterCredentials(p Paths, c Cluster) (aws.CredentialsProvider, error) {
 		return nil, err
 	}
 	return aws.NewCredentialsCache(roleCredentials{sso: SDK{}.SSO(st.SSO.Region), token: auth.TokenFunc(st.SSO), accountID: c.AccountID, role: c.Role}), nil
+}
+
+// ssoExpiredText recognises the AWS CLI's messages for an SSO sign-in that
+// ran out or was revoked.
+func ssoExpiredText(msg string) bool {
+	m := strings.ToLower(msg)
+	for _, k := range []string{"token has expired", "refresh failed", "session token not found or invalid", "sso session associated with this profile has expired", "unauthorizedexception"} {
+		if strings.Contains(m, k) {
+			return true
+		}
+	}
+	return false
 }

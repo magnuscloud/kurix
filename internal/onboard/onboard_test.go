@@ -24,9 +24,10 @@ import (
 // ---- fakes ----------------------------------------------------------------
 
 type fakeOIDC struct {
-	mu        sync.Mutex
-	pending   int // CreateToken answers "pending" this many times
-	refreshed int
+	mu         sync.Mutex
+	pending    int // CreateToken answers "pending" this many times
+	refreshed  int
+	refreshErr error // when set, refreshing fails with it
 }
 
 func (f *fakeOIDC) RegisterClient(context.Context, *ssooidc.RegisterClientInput, ...func(*ssooidc.Options)) (*ssooidc.RegisterClientOutput, error) {
@@ -46,6 +47,9 @@ func (f *fakeOIDC) CreateToken(_ context.Context, in *ssooidc.CreateTokenInput, 
 	defer f.mu.Unlock()
 	if aws.ToString(in.GrantType) == "refresh_token" {
 		f.refreshed++
+		if f.refreshErr != nil {
+			return nil, f.refreshErr
+		}
 		return &ssooidc.CreateTokenOutput{AccessToken: aws.String("access-2"), ExpiresIn: 3600}, nil
 	}
 	if f.pending > 0 {
