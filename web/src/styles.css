@@ -28,7 +28,7 @@ a:hover { text-decoration: underline; }
 .shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
 .sidebar { background: var(--side); color: var(--side-text); display: flex; flex-direction: column; padding: 20px 14px; position: sticky; top: 0; height: 100vh; }
 .brand { display: flex; gap: 10px; align-items: center; margin-bottom: 28px; }
-.brand strong { color: #fff; display: block; font-size: 16px; }
+.brand strong { color: #fff; display: block; font-size: 15px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; }
 .brand span { font-size: 11px; opacity: .7; }
 .sidebar nav { display: flex; flex-direction: column; gap: 2px; }
 .sidebar nav a { color: var(--side-text); padding: 8px 10px; border-radius: 6px; }
