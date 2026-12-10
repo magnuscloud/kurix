@@ -110,6 +110,42 @@ func (s *Service) Handler() http.Handler {
 		out, err := s.Configure(in.Clusters)
 		reply(w, map[string]any{"configured": out, "kubeconfig": s.Paths.Kubeconfig}, err)
 	})
+	mux.HandleFunc("GET "+Prefix+"aws/clusters", func(w http.ResponseWriter, _ *http.Request) {
+		out, err := s.Clusters()
+		reply(w, out, err)
+	})
+	mux.HandleFunc("POST "+Prefix+"aws/clusters/check", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			IDs []string `json:"ids"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		reply(w, map[string]bool{"ok": true}, s.CheckClusters(in.IDs))
+	})
+	mux.HandleFunc("POST "+Prefix+"aws/clusters/add", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID        string `json:"id"`
+			AccountID string `json:"accountId"`
+			Region    string `json:"region"`
+			Name      string `json:"name"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+		defer cancel()
+		reply(w, map[string]bool{"ok": true}, s.AddCluster(ctx, in.ID, in.AccountID, in.Region, in.Name))
+	})
+	mux.HandleFunc("POST "+Prefix+"aws/clusters/remove", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID string `json:"id"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		reply(w, map[string]bool{"ok": true}, s.RemoveCluster(in.ID))
+	})
 	mux.HandleFunc("GET "+Prefix+"contexts", func(w http.ResponseWriter, _ *http.Request) {
 		list, err := s.Conn.Contexts()
 		if err != nil {

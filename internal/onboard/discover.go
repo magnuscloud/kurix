@@ -157,12 +157,7 @@ func (d *Discoverer) Run(ctx context.Context, accounts []Account) (*Result, erro
 
 // scanAccount lists clusters in every region of one account.
 func (d *Discoverer) scanAccount(ctx context.Context, a Account, workers int) ([]Cluster, []Problem, int) {
-	var creds aws.CredentialsProvider
-	if a.Auth == AuthSTS && d.STS != nil {
-		creds = d.STS(a.ID)
-	} else {
-		creds = aws.NewCredentialsCache(roleCredentials{sso: d.API.SSO(d.SSO.Region), token: d.Token, accountID: a.ID, role: a.Role})
-	}
+	creds := d.credsFor(a)
 	problem := func(region, msg string) Problem { return Problem{AccountID: a.ID, Region: region, Message: msg} }
 
 	regions := d.Regions
@@ -229,6 +224,16 @@ func (d *Discoverer) scanRegion(ctx context.Context, a Account, region string, c
 	if len(names) == 0 {
 		return nil, nil
 	}
+	cs, ps := d.describeNames(ctx, a, region, cfg, names)
+	return cs, append(problems, ps...)
+}
+
+// describeNames reads the named clusters of one account and region, with
+// the bastion candidates of those that need one.
+func (d *Discoverer) describeNames(ctx context.Context, a Account, region string, cfg aws.Config, names []string) ([]Cluster, []Problem) {
+	api := d.API.EKS(cfg)
+	var problems []Problem
+	problem := func(msg string) { problems = append(problems, Problem{AccountID: a.ID, Region: region, Message: msg}) }
 
 	var instances []instance
 	var instErr error
@@ -515,4 +520,24 @@ func PrincipalMatches(caller, entry string) bool {
 	}
 	name := ep[5][strings.LastIndex(ep[5], "/")+1:]
 	return name == role
+}
+
+func (d *Discoverer) credsFor(a Account) aws.CredentialsProvider {
+	if a.Auth == AuthSTS && d.STS != nil {
+		return d.STS(a.ID)
+	}
+	return aws.NewCredentialsCache(roleCredentials{sso: d.API.SSO(d.SSO.Region), token: d.Token, accountID: a.ID, role: a.Role})
+}
+
+// DescribeOne reads one named cluster (read-only), for adding a cluster by
+// hand that a scan did not list.
+func (d *Discoverer) DescribeOne(ctx context.Context, a Account, region, name string) (*Cluster, error) {
+	cs, ps := d.describeNames(ctx, a, region, accountConfig(region, d.credsFor(a)), []string{name})
+	if len(cs) == 0 {
+		if len(ps) > 0 {
+			return nil, errors.New(ps[0].Message)
+		}
+		return nil, fmt.Errorf("cluster %s was not found in %s (%s)", name, a.Name, region)
+	}
+	return &cs[0], nil
 }

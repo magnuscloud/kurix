@@ -163,6 +163,9 @@ type Cluster struct {
 	LocalPort  int    `json:"localPort,omitempty"`
 	Context    string `json:"context,omitempty"`
 	Configured bool   `json:"configured,omitempty"`
+	// Hidden: the person removed the cluster from their list; scans do not
+	// add it back.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // Problem is something discovery could not read. It is reported, not fatal.

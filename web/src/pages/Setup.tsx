@@ -16,7 +16,7 @@ import type {
   Access,
   Account,
   Cluster,
-  Configured,
+  SavedCluster,
   Inventory,
   Selection,
   SetupStatus,
@@ -73,6 +73,9 @@ export function Setup() {
       {st && (
         <>
           <SignInStep st={st} onChange={status.reload} />
+          {(signedIn || stale || st.configured > 0) && (
+            <MyClusters signedIn={signedIn} inventoryTick={inventoryTick} />
+          )}
           {(signedIn || stale) && (
             <AccountsStep st={st} stale={stale} onStarted={status.reload} />
           )}
@@ -999,10 +1002,6 @@ function InventoryView({
 }) {
   const clusters = useMemo(() => inv.clusters ?? [], [inv.clusters]);
   const [choices, setChoices] = useState<Choices>({});
-  const [result, setResult] = useState<{
-    configured: Configured[];
-    kubeconfig: string;
-  }>();
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
@@ -1012,19 +1011,6 @@ function InventoryView({
     );
   }, [clusters]);
 
-  const ready: Configured[] = useMemo(
-    () =>
-      clusters
-        .filter((c) => c.configured && c.context)
-        .map((c) => ({
-          context: c.context!,
-          cluster: c.name,
-          access: c.access ?? c.recommended,
-          bastion: c.bastion,
-          port: c.localPort,
-        })),
-    [clusters],
-  );
   const accountsWithEks = new Set(clusters.map((c) => c.accountId)).size;
   const selected = clusters.filter((c) => choices[c.id]?.selected);
   const problems = selected
@@ -1038,17 +1024,13 @@ function InventoryView({
     setError(undefined);
     setSaving(true);
     try {
-      setResult(
-        await setup.configure(
-          selected.map((c) => ({
-            id: c.id,
-            access: choices[c.id].access,
-            bastion:
-              choices[c.id].access === "ssm"
-                ? choices[c.id].bastion
-                : undefined,
-          })),
-        ),
+      await setup.configure(
+        selected.map((c) => ({
+          id: c.id,
+          access: choices[c.id].access,
+          bastion:
+            choices[c.id].access === "ssm" ? choices[c.id].bastion : undefined,
+        })),
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -1140,50 +1122,33 @@ function InventoryView({
         )}
       </Step>
 
-      <Step n={4} title="Your clusters" done={ready.length > 0 || !!result}>
-        <p>
-          Kurix sets up access to every cluster it finds on its own, using your
-          SSO role (no keys are stored). Private clusters connect through an
-          SSM tunnel on their bastion host, opened when you pick the cluster.
-          Nothing to configure by hand.
+      <details className="problems">
+        <summary>Change access for a cluster</summary>
+        <p className="muted small">
+          Choose direct access or a bastion host in the table above, then apply.
+          Clusters on your list above are already set up.
         </p>
-        {stale && (
-          <p className="muted small">
-            Sign in again first: connecting to these clusters needs a valid AWS
-            sign-in.
-          </p>
-        )}
-        {ready.length > 0 || result ? (
-          <ConfiguredList result={result ?? { configured: ready, kubeconfig: "" }} />
-        ) : (
-          <p className="muted">
-            No cluster is reachable yet. The notes in the table above say why.
-          </p>
-        )}
-        <details className="problems">
-          <summary>Change access for a cluster</summary>
-          <div className="form-row">
-            <button
-              type="button"
-              className="btn"
-              disabled={
-                saving || stale || selected.length === 0 || problems.length > 0
-              }
-              onClick={configure}
-            >
-              {saving
-                ? "Writing…"
-                : `Apply the choices above to ${selected.length} cluster${selected.length === 1 ? "" : "s"}`}
-            </button>
-            {problems.length > 0 && (
-              <span className="muted small">
-                {problems[0][0].name}: {problems[0][1]}
-              </span>
-            )}
-          </div>
-        </details>
+        <div className="form-row">
+          <button
+            type="button"
+            className="btn"
+            disabled={
+              saving || stale || selected.length === 0 || problems.length > 0
+            }
+            onClick={configure}
+          >
+            {saving
+              ? "Writing…"
+              : `Apply the choices above to ${selected.length} cluster${selected.length === 1 ? "" : "s"}`}
+          </button>
+          {problems.length > 0 && (
+            <span className="muted small">
+              {problems[0][0].name}: {problems[0][1]}
+            </span>
+          )}
+        </div>
         <ErrorLine error={error} />
-      </Step>
+      </details>
     </>
   );
 }
@@ -1319,63 +1284,300 @@ function ClusterRow({
   );
 }
 
-function ConfiguredList({
-  result,
+// ---- My clusters -----------------------------------------------------------
+
+/**
+ * The person's saved list of EKS clusters, kept across sign-ins. Each row
+ * shows whether Kurix can connect (checked after every sign-in), and clusters
+ * can be added by name or removed. Nothing changes in AWS or the clusters.
+ */
+function MyClusters({
+  signedIn,
+  inventoryTick,
 }: {
-  result: { configured: Configured[]; kubeconfig: string };
+  signedIn: boolean;
+  inventoryTick: number;
 }) {
-  const [connecting, setConnecting] = useState<string>();
+  const list = useApi((s) => setup.clusters(s), [inventoryTick], 0);
+  const saved = list.data?.saved ?? [];
+  const available = list.data?.available ?? [];
+  const checking = saved.some((c) => c.check?.state === "checking");
   const [error, setError] = useState<string>();
-  const connect = async (context: string) => {
+  const [busy, setBusy] = useState<string>();
+
+  useEffect(() => {
+    const id = window.setInterval(list.reload, checking ? 1500 : 30_000);
+    return () => window.clearInterval(id);
+  }, [checking, list.reload]);
+
+  // Check once when the page opens signed in and nothing was checked yet.
+  const [autoChecked, setAutoChecked] = useState(false);
+  useEffect(() => {
+    if (!signedIn || autoChecked || !list.data) return;
+    setAutoChecked(true);
+    if (list.data.saved.some((c) => !c.check)) {
+      setup.checkClusters().then(list.reload, () => {});
+    }
+  }, [signedIn, autoChecked, list.data, list]);
+
+  const run = async (key: string, fn: () => Promise<unknown>) => {
     setError(undefined);
-    setConnecting(context);
+    setBusy(key);
     try {
-      await setup.connect(context);
-      window.location.assign("/");
+      await fn();
+      list.reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      setConnecting(undefined);
+    } finally {
+      setBusy(undefined);
     }
   };
-  return (
-    <div className="configured">
-      <table>
-        <thead>
-          <tr>
-            <th>Context</th>
-            <th>Access</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {result.configured.map((c) => (
-            <tr key={c.context}>
-              <td className="mono">{c.context}</td>
-              <td>
-                {accessLabel(c.access)}
-                {c.access === "ssm" && (
-                  <span className="muted small">
-                    {" "}
-                    via {c.bastion} on 127.0.0.1:{c.port}
-                  </span>
-                )}
-              </td>
-              <td>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={!!connecting}
-                  onClick={() => connect(c.context)}
-                >
-                  {connecting === c.context ? "Connecting…" : "Connect"}
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <ErrorLine error={error} />
+  const connect = (context: string) =>
+    run("connect:" + context, async () => {
+      await setup.connect(context);
+      window.location.assign("/");
+    });
 
+  return (
+    <div className="card step my-clusters">
+      <div className="step-head">
+        <h2>Your clusters</h2>
+        <button
+          type="button"
+          className="btn"
+          disabled={!signedIn || checking || saved.length === 0}
+          onClick={() => run("check", () => setup.checkClusters())}
+        >
+          {checking ? "Checking…" : "Check all"}
+        </button>
+      </div>
+      <p className="muted small">
+        The clusters Kurix keeps for you. They stay here between sign-ins, and
+        their connection is checked after each one. Private clusters connect
+        through an SSM tunnel that opens when you pick them.
+      </p>
+      {saved.length === 0 ? (
+        <p className="muted">
+          No clusters yet. They appear here after a scan, or add one below.
+        </p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Cluster</th>
+              <th>Account</th>
+              <th>Region</th>
+              <th>Access</th>
+              <th>Connection</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {saved.map((c) => (
+              <SavedRow
+                key={c.id}
+                c={c}
+                signedIn={signedIn}
+                busy={busy}
+                onConnect={() => connect(c.context)}
+                onCheck={() =>
+                  run("check:" + c.id, () => setup.checkClusters([c.id]))
+                }
+                onRemove={() =>
+                  run("remove:" + c.id, () => setup.removeCluster(c.id))
+                }
+              />
+            ))}
+          </tbody>
+        </table>
+      )}
+      <ErrorLine error={error ?? list.error} />
+      <AddCluster
+        available={available}
+        signedIn={signedIn}
+        busy={busy}
+        onAdd={(c) => run("add", () => setup.addCluster(c))}
+      />
     </div>
+  );
+}
+
+function statusOf(
+  c: SavedCluster,
+  signedIn: boolean,
+): { label: string; cls: string; detail?: string } {
+  const k = c.check;
+  if (k?.state === "checking")
+    return { label: "Checking…", cls: "badge-warning" };
+  if (k?.state === "ok")
+    return {
+      label: "Connected",
+      cls: "badge-healthy",
+      detail: k.tookMs ? `${(k.tookMs / 1000).toFixed(1)} s` : undefined,
+    };
+  if (k?.state === "failed")
+    return {
+      label: "Cannot connect",
+      cls: "badge-critical",
+      detail: k.message,
+    };
+  if (!signedIn) return { label: "Sign in to check", cls: "badge-warning" };
+  return { label: "Not checked", cls: "badge-warning" };
+}
+
+function SavedRow({
+  c,
+  signedIn,
+  busy,
+  onConnect,
+  onCheck,
+  onRemove,
+}: {
+  c: SavedCluster;
+  signedIn: boolean;
+  busy?: string;
+  onConnect: () => void;
+  onCheck: () => void;
+  onRemove: () => void;
+}) {
+  const st = statusOf(c, signedIn);
+  return (
+    <tr>
+      <td>
+        <strong>{c.name}</strong>
+        {c.version && <div className="muted small">Kubernetes {c.version}</div>}
+      </td>
+      <td>{c.accountName || c.accountId}</td>
+      <td>{c.region}</td>
+      <td>
+        {accessLabel(c.access)}
+        {c.access === "ssm" && c.bastion && (
+          <div className="muted small">via {c.bastion}</div>
+        )}
+      </td>
+      <td>
+        <span className={`badge ${st.cls}`}>{st.label}</span>
+        {st.detail && <div className="muted small">{st.detail}</div>}
+      </td>
+      <td className="row-actions">
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!!busy || !signedIn}
+          onClick={onConnect}
+        >
+          {busy === "connect:" + c.context ? "Connecting…" : "Connect"}
+        </button>{" "}
+        <button
+          type="button"
+          className="btn"
+          disabled={!!busy || !signedIn || c.check?.state === "checking"}
+          onClick={onCheck}
+        >
+          Check
+        </button>{" "}
+        <button
+          type="button"
+          className="btn"
+          disabled={!!busy}
+          title="Takes it off this list. Nothing changes in AWS."
+          onClick={() => {
+            if (
+              window.confirm(
+                `Remove ${c.name} from your list? Nothing changes in AWS.`,
+              )
+            )
+              onRemove();
+          }}
+        >
+          Remove
+        </button>
+      </td>
+    </tr>
+  );
+}
+
+function AddCluster({
+  available,
+  signedIn,
+  busy,
+  onAdd,
+}: {
+  available: SavedCluster[];
+  signedIn: boolean;
+  busy?: string;
+  onAdd: (c: {
+    id?: string;
+    accountId?: string;
+    region?: string;
+    name?: string;
+  }) => void;
+}) {
+  const accounts = useApi((s) => setup.accounts(false, s), [signedIn], 0);
+  const list: Account[] = (accounts.data?.accounts ?? []).filter(
+    (a) => !a.skip,
+  );
+  const [accountId, setAccountId] = useState("");
+  const [region, setRegion] = useState("");
+  const [name, setName] = useState("");
+  const acct = accountId || list[0]?.id || "";
+  const ok = !!acct && looksLikeRegion(region.trim()) && name.trim() !== "";
+  return (
+    <details className="add-cluster">
+      <summary>Add a cluster</summary>
+      {available.length > 0 && (
+        <div className="form-row">
+          <label>
+            Found by the scan, not on your list{" "}
+            <select
+              defaultValue=""
+              onChange={(e) => e.target.value && onAdd({ id: e.target.value })}
+            >
+              <option value="">Pick one…</option>
+              {available.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} · {c.accountName || c.accountId} · {c.region}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      <p className="muted small">
+        Or add one by name. Kurix reads it from AWS (read-only).
+      </p>
+      <div className="form-row">
+        <select value={acct} onChange={(e) => setAccountId(e.target.value)}>
+          {list.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name} ({a.id})
+            </option>
+          ))}
+        </select>
+        <input
+          placeholder="Region, e.g. eu-central-1"
+          value={region}
+          onChange={(e) => setRegion(e.target.value)}
+        />
+        <input
+          placeholder="Cluster name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!ok || !signedIn || !!busy}
+          onClick={() =>
+            onAdd({ accountId: acct, region: region.trim(), name: name.trim() })
+          }
+        >
+          {busy === "add" ? "Adding…" : "Add cluster"}
+        </button>
+      </div>
+      {!signedIn && (
+        <p className="muted small">Sign in first to add a cluster.</p>
+      )}
+    </details>
   );
 }

@@ -28,6 +28,9 @@ import (
 // Recently used clusters are kept warm: their clients, informer caches and
 // SSM tunnels stay open (up to KeepWarm), so switching back is instant.
 type Manager struct {
+	checkMu  sync.Mutex // guards checkMap
+	checkMap map[string]ClusterCheck
+
 	opts  kube.Options
 	paths onboard.Paths
 	log   *slog.Logger

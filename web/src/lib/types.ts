@@ -541,3 +541,29 @@ export interface FleetOverview {
     assessment: AssessCounts;
   };
 }
+
+export interface ClusterCheck {
+  context: string;
+  state: "checking" | "ok" | "failed";
+  message?: string;
+  checkedAt?: string;
+  tookMs?: number;
+}
+
+export interface SavedCluster {
+  id: string;
+  name: string;
+  accountId: string;
+  accountName: string;
+  region: string;
+  context: string;
+  access: Access;
+  bastion?: string;
+  version?: string;
+  check?: ClusterCheck;
+}
+
+export interface ClusterList {
+  saved: SavedCluster[];
+  available: SavedCluster[];
+}

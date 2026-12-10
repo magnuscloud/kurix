@@ -182,7 +182,7 @@ func Configure(p Paths, s *State, sel []Selection, tools Tools) ([]Configured, e
 		}
 		c.Access = access
 		c.Context = ContextName(*c)
-		c.Configured = true
+		c.Configured, c.Hidden = true, false
 		out = append(out, Configured{Context: c.Context, Cluster: c.Name, Access: access, Bastion: c.Bastion, Port: c.LocalPort})
 	}
 
@@ -293,6 +293,9 @@ func MergeClusters(fresh, saved []Cluster) []Cluster {
 	for i := range fresh {
 		c := &fresh[i]
 		seen[c.ID] = true
+		if o, ok := old[c.ID]; ok && o.Hidden {
+			c.Hidden = true
+		}
 		if o, ok := old[c.ID]; ok && o.Configured {
 			c.Access, c.Bastion, c.LocalPort, c.Context, c.Configured = o.Access, o.Bastion, o.LocalPort, o.Context, true
 			if c.Access == AccessSSM && len(c.Bastions) > 0 && c.Bastions[0].Score >= 10000 {
@@ -306,4 +309,32 @@ func MergeClusters(fresh, saved []Cluster) []Cluster {
 		}
 	}
 	return fresh
+}
+
+// Unconfigure takes a cluster off the person's list: its context leaves the
+// Kurix kubeconfig and scans stop adding it back. Nothing in AWS changes.
+func Unconfigure(p Paths, s *State, id string) error {
+	for i := range s.Clusters {
+		c := &s.Clusters[i]
+		if c.ID != id {
+			continue
+		}
+		ctxName := c.Context
+		c.Configured, c.Hidden = false, true
+		if cfg, err := clientcmd.LoadFromFile(p.Kubeconfig); err == nil && ctxName != "" {
+			delete(cfg.Contexts, ctxName)
+			delete(cfg.Clusters, ctxName)
+			delete(cfg.AuthInfos, ctxName)
+			if cfg.CurrentContext == ctxName {
+				cfg.CurrentContext = ""
+			}
+			if b, err := clientcmd.Write(*cfg); err == nil {
+				if err := writeFileAtomic(p.Kubeconfig, b); err != nil {
+					return err
+				}
+			}
+		}
+		return SaveState(p, s)
+	}
+	return fmt.Errorf("unknown cluster %q", id)
 }

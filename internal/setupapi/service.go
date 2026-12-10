@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -537,6 +538,7 @@ func (s *Service) StartDiscovery(ctx context.Context) error {
 		} else if n > 0 {
 			s.Log.Info("configured clusters automatically", "clusters", n)
 		}
+		go func() { _ = s.CheckClusters(nil) }()
 		s.discovery.State = "done"
 		s.Log.Info("EKS discovery finished", "accounts", res.AccountsScanned, "clusters", len(res.Clusters), "problems", len(res.Problems))
 	}()
@@ -602,7 +604,7 @@ func (s *Service) autoConfigure() (int, error) {
 	}
 	var sel []onboard.Selection
 	for _, c := range st.Clusters {
-		if !c.Configured && c.Recommended != onboard.AccessUnreachable && c.Recommended != "" {
+		if !c.Configured && !c.Hidden && c.Recommended != onboard.AccessUnreachable && c.Recommended != "" {
 			sel = append(sel, onboard.Selection{ID: c.ID})
 		}
 	}
@@ -612,3 +614,151 @@ func (s *Service) autoConfigure() (int, error) {
 	_, err = onboard.Configure(s.Paths, st, sel, onboard.Tools{AWS: s.Look("aws"), Kurix: onboard.SelfPath()})
 	return len(sel), err
 }
+
+// SavedCluster is a cluster on the person's list, with its last check.
+type SavedCluster struct {
+	ID          string                `json:"id"`
+	Name        string                `json:"name"`
+	AccountID   string                `json:"accountId"`
+	AccountName string                `json:"accountName"`
+	Region      string                `json:"region"`
+	Context     string                `json:"context"`
+	Access      string                `json:"access"`
+	Bastion     string                `json:"bastion,omitempty"`
+	Version     string                `json:"version,omitempty"`
+	Check       *connect.ClusterCheck `json:"check,omitempty"`
+}
+
+// ClusterList is the saved list and the discovered clusters not on it.
+type ClusterList struct {
+	Saved     []SavedCluster `json:"saved"`
+	Available []SavedCluster `json:"available"`
+	SignedIn  bool           `json:"signedIn"`
+}
+
+// Clusters lists the person's saved clusters with connection status.
+func (s *Service) Clusters() (*ClusterList, error) {
+	st, err := onboard.LoadState(s.Paths)
+	if err != nil {
+		return nil, err
+	}
+	checks := s.Conn.Checks()
+	out := &ClusterList{Saved: []SavedCluster{}, Available: []SavedCluster{}}
+	for _, c := range st.Clusters {
+		sc := SavedCluster{ID: c.ID, Name: c.Name, AccountID: c.AccountID, AccountName: c.AccountName, Region: c.Region,
+			Context: c.Context, Access: c.Access, Bastion: c.Bastion, Version: c.Version}
+		if c.Configured {
+			if ck, ok := checks[c.Context]; ok {
+				ck := ck
+				sc.Check = &ck
+			}
+			out.Saved = append(out.Saved, sc)
+		} else {
+			sc.Access = c.Recommended
+			out.Available = append(out.Available, sc)
+		}
+	}
+	return out, nil
+}
+
+// CheckClusters tests the connection to the saved clusters (all of them when
+// ids is empty). A missing sign-in is reported on each cluster instead.
+func (s *Service) CheckClusters(ids []string) error {
+	st, err := onboard.LoadState(s.Paths)
+	if err != nil {
+		return err
+	}
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	var contexts []string
+	for _, c := range st.Clusters {
+		if c.Configured && c.Context != "" && (len(want) == 0 || want[c.ID]) {
+			contexts = append(contexts, c.Context)
+		}
+	}
+	s.Conn.CheckClusters(contexts)
+	return nil
+}
+
+// AddCluster puts a cluster on the list. The cluster is read from AWS
+// (DescribeCluster, instance listing: both read-only) when a scan did not
+// find it.
+func (s *Service) AddCluster(ctx context.Context, id, accountID, region, name string) error {
+	st, err := onboard.LoadState(s.Paths)
+	if err != nil {
+		return err
+	}
+	if id == "" {
+		name, region = strings.TrimSpace(name), strings.TrimSpace(region)
+		if !clusterNameRE.MatchString(name) || !regionRE.MatchString(region) {
+			return errors.New("give the cluster's exact name and its AWS region, for example eu-central-1")
+		}
+		id = accountID + "/" + region + "/" + name
+	}
+	found := false
+	for _, c := range st.Clusters {
+		found = found || c.ID == id
+	}
+	if !found {
+		a := st.Account(accountID)
+		if a == nil {
+			return errors.New("pick one of the accounts you are signed in to")
+		}
+		if a.UsesSSO() {
+			if st, _, err = s.signedInState(ctx); err != nil {
+				return err
+			}
+			a = st.Account(accountID)
+		}
+		d := &onboard.Discoverer{API: s.API, SSO: st.SSO, Token: s.Auth.TokenFunc(st.SSO), Hints: onboard.LoadWayfinder(),
+			STS: func(id string) aws.CredentialsProvider { return onboard.STSProvider(s.Paths, id) }}
+		cl, err := d.DescribeOne(ctx, *a, region, name)
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		st, err = onboard.LoadState(s.Paths)
+		if err == nil {
+			st.Clusters = append(st.Clusters, *cl)
+			err = onboard.SaveState(s.Paths, st)
+		}
+		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := s.Configure([]onboard.Selection{{ID: id}}); err != nil {
+		return err
+	}
+	s.Conn.CheckClusters(s.contextOf(id))
+	return nil
+}
+
+func (s *Service) contextOf(id string) []string {
+	if st, err := onboard.LoadState(s.Paths); err == nil {
+		for _, c := range st.Clusters {
+			if c.ID == id && c.Context != "" {
+				return []string{c.Context}
+			}
+		}
+	}
+	return nil
+}
+
+// RemoveCluster takes a cluster off the list (nothing changes in AWS).
+func (s *Service) RemoveCluster(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := onboard.LoadState(s.Paths)
+	if err != nil {
+		return err
+	}
+	return onboard.Unconfigure(s.Paths, st, id)
+}
+
+var (
+	clusterNameRE = regexp.MustCompile(`^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$`)
+	regionRE      = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
+)

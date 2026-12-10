@@ -5,6 +5,7 @@ import type {
   AssessReport,
   FleetOverview,
   ClusterHealth,
+  ClusterList,
   Configured,
   ContextInfo,
   DeploymentInfo,
@@ -171,6 +172,11 @@ export const setup = {
   cancelDiscover: () => post<{ ok: boolean }>("/setup/aws/discover/cancel"),
   inventory: (signal?: AbortSignal) => get<Inventory>("/setup/aws/inventory", {}, signal),
   configure: (clusters: Selection[]) => post<{ configured: Configured[]; kubeconfig: string }>("/setup/aws/configure", { clusters }),
+  clusters: (signal?: AbortSignal) => get<ClusterList>("/setup/aws/clusters", {}, signal),
+  checkClusters: (ids: string[] = []) => post<{ ok: boolean }>("/setup/aws/clusters/check", { ids }),
+  addCluster: (c: { id?: string; accountId?: string; region?: string; name?: string }) =>
+    post<{ ok: boolean }>("/setup/aws/clusters/add", c),
+  removeCluster: (id: string) => post<{ ok: boolean }>("/setup/aws/clusters/remove", { id }),
   contexts: (signal?: AbortSignal) => get<{ contexts: ContextInfo[]; active: string }>("/setup/contexts", {}, signal),
   connect: (context: string) => post<{ context: string }>("/setup/connect", { context }),
 };
