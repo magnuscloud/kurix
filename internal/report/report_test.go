@@ -24,7 +24,7 @@ func demoReports(t *testing.T) (*inspect.ClusterHealth, []*rca.Report) {
 
 func TestHealthMarkdown(t *testing.T) {
 	h, reps := demoReports(t)
-	md := string(report.HealthDoc(h, reps).Markdown())
+	md := string(report.HealthDoc(h, reps, nil).Markdown())
 	for _, want := range []string{
 		"# Kurix health report: kurix-demo",
 		"## Root-cause analysis",
@@ -45,7 +45,7 @@ func TestHealthMarkdown(t *testing.T) {
 
 func TestPDF(t *testing.T) {
 	h, reps := demoReports(t)
-	b, err := report.HealthDoc(h, reps).PDF()
+	b, err := report.HealthDoc(h, reps, nil).PDF()
 	if err != nil {
 		t.Fatal(err)
 	}

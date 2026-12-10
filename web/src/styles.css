@@ -228,3 +228,32 @@ tr.notes td { border-top: none; padding-top: 0; }
 .rca-card > .tabs { padding-left: 8px; }
 .rca-card h3 { margin-left: 16px; }
 .rca-card .pad h3 { margin-left: 0; }
+
+/* Assessments and the multi-cluster view */
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: #f8fafc; }
+tr.detail > td { background: #f8fafc; }
+tr.picked td { background: #f0fdfa; }
+.finding-title { display: block; font-weight: 600; margin-bottom: 2px; }
+.finding-detail { padding: 4px 4px 8px; }
+.finding-detail h4 { margin: 10px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.finding-detail p { margin: 4px 0; }
+.finding-detail .evidence { font-size: 12.5px; color: var(--text); }
+pre.cmd { background: #0f172a; color: #e2e8f0; padding: 8px 12px; border-radius: 6px; overflow-x: auto; font-size: 12.5px; margin: 6px 0; }
+.card-head { padding-right: 16px; }
+.stat-button { font: inherit; text-align: left; cursor: pointer; color: inherit; }
+.stat-button:hover { border-color: var(--accent); }
+.stat-active { box-shadow: 0 0 0 2px var(--accent) inset; }
+details.checks > summary { cursor: pointer; list-style: none; }
+details.checks > summary::-webkit-details-marker { display: none; }
+details.checks > summary h2::before { content: "▸ "; color: var(--muted); }
+details.checks[open] > summary h2::before { content: "▾ "; }
+.linkish { background: none; border: none; padding: 0; cursor: pointer; font: inherit; color: inherit; }
+.notes p { margin: 4px 0; }
+.assess-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; padding: 4px 16px 14px; }
+.assess-area { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; color: inherit; }
+.assess-area:hover { border-color: var(--accent); text-decoration: none; }
+.hml { font-variant-numeric: tabular-nums; }
+.sev-high { color: var(--critical); font-weight: 600; }
+.sev-medium { color: var(--warning); font-weight: 600; }
+td.mono { white-space: nowrap; }

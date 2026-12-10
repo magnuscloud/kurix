@@ -15,6 +15,8 @@ const NAV: {
   label: string;
   end?: boolean;
   prefetch: (ns?: string) => void;
+  /** Shown only when the engine offers it (see /api/v1/info). */
+  needs?: "assess" | "clusters";
 }[] = [
   {
     to: "/",
@@ -42,6 +44,24 @@ const NAV: {
     to: "/rca",
     label: "Root cause",
     prefetch: () => void api.health().catch(ignore),
+  },
+  {
+    to: "/network",
+    label: "Networking",
+    needs: "assess",
+    prefetch: () => void api.assess().catch(ignore),
+  },
+  {
+    to: "/security",
+    label: "Security",
+    needs: "assess",
+    prefetch: () => void api.assess().catch(ignore),
+  },
+  {
+    to: "/clusters",
+    label: "Clusters",
+    needs: "clusters",
+    prefetch: () => void api.clusters().catch(ignore),
   },
 ];
 
@@ -86,7 +106,7 @@ export function Layout() {
             </div>
           </div>
           <nav>
-            {NAV.map((n) => (
+            {NAV.filter((n) => !n.needs || info.data?.[n.needs]).map((n) => (
               <NavLink
                 key={n.to}
                 to={n.to + suffix}

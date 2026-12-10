@@ -114,6 +114,7 @@ func objects(now time.Time) []runtime.Object {
 	}
 
 	objs = append(objs, extraObjects(now)...)
+	objs = append(objs, assessObjects(now)...)
 	objs = append(objs,
 		event("kube-system", "node-ip-10-0-3-31", "Node", "ip-10-0-3-31", corev1.EventTypeWarning, "NodeNotReady",
 			"Node ip-10-0-3-31 status is now: NodeNotReady", "node-controller", 3, now.Add(-14*time.Minute)),

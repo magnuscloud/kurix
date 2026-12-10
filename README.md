@@ -6,7 +6,7 @@ Kurix is a Kubernetes engineering accelerator. It connects to a cluster, assesse
 
 It is built for DevOps, SRE and platform engineering teams who today troubleshoot by running a dozen `kubectl` commands and stitching the results together by hand. Kurix runs those investigations for them, through a **web UI** and a **CLI** backed by the same Go engine.
 
-> **Status: Phase 2.** Read-only cluster health with live views, AWS SSO/EKS onboarding, and evidence-based root-cause analysis with Markdown/PDF reports. Kurix does not modify your cluster.
+> **Status: Phase 3.** Read-only cluster health with live views, AWS SSO/EKS onboarding, evidence-based root-cause analysis, networking/security/configuration assessments, a multi-cluster view, and Markdown/PDF reports. Kurix does not modify your cluster.
 
 ## Quick start
 
@@ -141,7 +141,7 @@ Two principles guide the design:
 | 2 – Diagnostics & RCA | Evidence and cause | Logs, events, status, rollout diff and related objects; deterministic rules with confidence and cited evidence; suggested fixes | ✅ Done |
 | 2 – Reports | Sharing | Exportable PDF / Markdown cluster health and RCA report | ✅ Done |
 | 2 – "Explain this" | Early AI | AI summary grounded only in the RCA evidence bundle; the interface is in place, hidden until an AI endpoint is configured | Interface ready |
-| 3 – Assessments | Breadth | Networking and security assessments; multi-cluster view | Planned |
+| 3 – Assessments | Breadth | Networking, security/RBAC and configuration assessments (37 checks with cited evidence); multi-cluster view | ✅ Done |
 | 4 – AI assistant | Assistance | Full natural-language troubleshooting assistant over the evidence | Planned |
 | 5 – Automation | Remediation | Approval-based remediation with an audit log | Planned |
 
@@ -169,6 +169,29 @@ kurix report application-dev/payment-service        # one workload's RCA as Mark
 ```
 
 In `--demo` mode the sample cluster has a story for each rule family: a bad `DB_HOST` shipped in the latest rollout (`payment-service`), a halved memory limit (`notification-worker`), an image tag typo (`report-generator`), a renamed Secret key (`checkout-service`), a request no node fits (`spark-driver`), and a Job whose failure no rule explains (`ledger-reconcile-*`), which shows the *unknown* verdict.
+
+## Assessments and the multi-cluster view
+
+**Networking** and **Security** in the UI (or `kurix assess`) run 37 read-only checks, each finding citing the fields or events it is based on:
+
+| Area | What Kurix checks |
+|---|---|
+| Networking | Service selectors that match no pod, Services with no ready endpoints, target ports the pods do not expose, LoadBalancers with no address or open to every source, cluster DNS (kube-dns) down or single-replica, Ingress backends that are missing, use a wrong port or have no endpoints, unknown IngressClasses, missing TLS Secrets, conflicting host/path, namespaces without NetworkPolicy, policies that select nothing, Services cut off by deny-all policies |
+| Security and RBAC | Privileged containers, host network/PID/IPC, hostPath (root and runtime sockets are High), dangerous capabilities, root UID, non-root not enforced, Restricted baseline gaps, workloads running with cluster-admin, cluster-admin and wildcard grants, cluster-wide Secret read, escalate/bind/impersonate, bindings to anonymous or all users |
+| Configuration | Missing requests and memory limits (LimitRange defaults count), Service backends without a readiness probe, `latest`/untagged images, namespaces without a ResourceQuota, quotas at 90% or full, namespaces without a Pod Security `enforce` level |
+
+System namespaces (`kube-*`, `*-system`) and the platform's own RBAC are left out unless you tick *System namespaces* (`--include-system`). TLS Secrets are checked for existence only.
+
+**Clusters** (or `kurix clusters`) shows every context side by side: status, nodes, pods, health findings and assessment counts. *Scan all clusters* reads each one in the background, reusing open connections and opening (then closing) SSM tunnels for private EKS clusters; it never switches the cluster you are using. *Open* switches to a cluster.
+
+```bash
+kurix assess                                    # all areas
+kurix assess --area security -o json            # one area, machine-readable
+kurix clusters                                  # every context, side by side
+kurix report --scope assessment --format pdf --out assessment.pdf
+```
+
+The health report (`kurix report`, *Export* in the UI) now includes the assessment. In `--demo` mode the sample cluster has a finding for almost every check, and the Clusters page shows two more synthetic clusters: a hardened staging cluster that passes everything and a production cluster with a NotReady node and a privileged log shipper.
 
 ---
 
@@ -263,7 +286,9 @@ kurix pods --unhealthy            # only pods that need attention
 kurix deployments                 # availability per deployment
 kurix events -w --limit 20        # most recent Warning events
 kurix rca payments/checkout       # probable root cause, with evidence and fixes
-kurix report --format pdf --out report.pdf   # exportable health and RCA report
+kurix assess --area network       # networking, security or config checks with evidence
+kurix clusters                    # every context: health and assessment side by side
+kurix report --format pdf --out report.pdf   # exportable health, RCA and assessment report
 kurix health -o json              # machine-readable output for any command
 kurix version
 ```
@@ -288,7 +313,10 @@ All endpoints are `GET`. Any other method returns `405`, except the local setup 
 | `/api/v1/events?namespace=&type=Warning&limit=` | Events, newest first |
 | `/api/v1/watch` | Live change stream (Server-Sent Events): which kinds changed, no cluster data |
 | `/api/v1/rca?namespace=&kind=&name=` | Root-cause analysis of one workload (`kind` optional) |
-| `/api/v1/report?format=md\|pdf[&namespace=&kind=&name=]` | Download the health report with RCAs, or one workload's RCA |
+| `/api/v1/report?format=md\|pdf[&namespace=&kind=&name=]` | Download the health report with RCAs and the assessment, or one workload's RCA |
+| `/api/v1/report?format=md\|pdf&scope=assessment[&area=&system=1]` | Download the assessment report |
+| `/api/v1/assess?[area=network\|security\|config][&system=1]` | Networking, security and configuration findings with evidence |
+| `/api/v1/clusters[?scan=1]` | Every context's health and assessment summary; `scan=1` starts a background scan |
 | `/healthz` | Liveness |
 
 The **setup API** (`/api/v1/setup/...`: AWS sign-in, discovery, writing kubeconfig, switching context) is mounted only when Kurix listens on a loopback address. It accepts requests only with a loopback `Host`, and its `POST`s need an `X-Kurix-Request: 1` header and a JSON body, which other websites cannot send. It writes Kurix's own files on your machine, never to a cluster.

@@ -47,6 +47,12 @@ Commands:
   deployments [-n ns]    Deployment availability
   events [-n ns] [-w] [--limit 50]
                          Recent events, newest first (-w: warnings only)
+  rca <ns>/<workload>    Root cause of a failing workload, with evidence
+  assess [--area network|security|config] [--include-system]
+                         Networking, security and configuration checks
+  clusters               Health and assessment of every context, side by side
+  report [--format md|pdf --out <file>] [--scope health|assessment]
+                         Export the health, root-cause and assessment report
   version                Print the version
 
 Connect Amazon EKS clusters through AWS SSO (or use Connect AWS in the UI):

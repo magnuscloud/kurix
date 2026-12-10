@@ -22,7 +22,8 @@ metadata:
   name: kurix-readonly
 rules:
   - apiGroups: [""]
-    resources: ["nodes", "pods", "events", "namespaces", "services", "configmaps", "persistentvolumeclaims"]
+    resources: ["nodes", "pods", "events", "namespaces", "services", "configmaps", "persistentvolumeclaims",
+                "resourcequotas", "limitranges", "serviceaccounts"]
     verbs: ["get", "list", "watch"]
   # Root-cause analysis reads container logs (current and previous run).
   - apiGroups: [""]
@@ -37,9 +38,16 @@ rules:
   - apiGroups: ["discovery.k8s.io"]
     resources: ["endpointslices"]
     verbs: ["get", "list", "watch"]
+  # Networking and security assessments.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "ingressclasses", "networkpolicies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+    verbs: ["get", "list", "watch"]
   # Secrets are deliberately not granted. With "get" on secrets, RCA also
-  # checks that referenced Secret keys exist; it only ever reports key
-  # names, never values. Without it, a missing key is still found from the
+  # checks that referenced Secret keys exist and the assessment checks that
+  # Ingress TLS Secrets exist; they only ever report names, never values. Without it, a missing key is still found from the
   # kubelet's CreateContainerConfigError message.
 ---
 apiVersion: rbac.authorization.k8s.io/v1

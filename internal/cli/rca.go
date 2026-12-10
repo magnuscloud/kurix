@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/magnuscloud/kurix/internal/assess"
 	"github.com/magnuscloud/kurix/internal/rca"
 	"github.com/magnuscloud/kurix/internal/report"
 )
@@ -75,17 +76,21 @@ Examples:
 }
 
 func newReportCommand(g *globalOptions) *cobra.Command {
-	var format, file string
+	var format, file, scope, area string
 	var max int
+	var noAssess, system bool
 	cmd := &cobra.Command{
 		Use:   "report [<namespace>/<workload>]",
-		Short: "Export a health and root-cause report as Markdown or PDF",
-		Long: `Write a report of the cluster's health, its findings and the root-cause
-analysis of each failing workload, or of one workload when given.
+		Short: "Export a health, root-cause and assessment report as Markdown or PDF",
+		Long: `Write a report of the cluster's health, its findings, the root-cause
+analysis of each failing workload and the networking, security and
+configuration assessment; or of one workload when given; or of the
+assessment alone with --scope assessment.
 
 Examples:
   kurix report --format pdf --out kurix-report.pdf
-  kurix report application-dev/payment-service --format md`,
+  kurix report application-dev/payment-service --format md
+  kurix report --scope assessment --area security --format pdf --out security.pdf`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			format = strings.ToLower(format)
@@ -107,7 +112,19 @@ Examples:
 			defer cancel()
 			eng := rca.Engine{Inspector: in}
 			var doc *report.Doc
-			if len(args) == 1 {
+			if scope == "assessment" {
+				o, err := assessFlags(area, system)
+				if err != nil {
+					return err
+				}
+				a, err := assess.Run(ctx, in, o)
+				if err != nil {
+					return err
+				}
+				doc = report.AssessmentDoc(a)
+			} else if scope != "" && scope != "health" {
+				return fmt.Errorf("unsupported scope %q (use health or assessment)", scope)
+			} else if len(args) == 1 {
 				t, err := rca.ParseTarget(args[0], "")
 				if err != nil {
 					return err
@@ -122,7 +139,13 @@ Examples:
 				if err != nil {
 					return err
 				}
-				doc = report.HealthDoc(h, eng.DiagnoseAll(ctx, h, max))
+				var a *assess.Report
+				if !noAssess {
+					if a, err = assess.Run(ctx, in, assess.Options{}); err != nil {
+						return err
+					}
+				}
+				doc = report.HealthDoc(h, eng.DiagnoseAll(ctx, h, max), a)
 			}
 			var body []byte
 			if format == "pdf" {
@@ -146,6 +169,10 @@ Examples:
 	cmd.Flags().StringVar(&format, "format", "md", "md or pdf")
 	cmd.Flags().StringVar(&file, "out", "", "file to write (default: standard output; required for pdf)")
 	cmd.Flags().IntVar(&max, "max", 15, "most workloads to diagnose")
+	cmd.Flags().StringVar(&scope, "scope", "health", "health (health, root cause and assessment) or assessment")
+	cmd.Flags().StringVar(&area, "area", "", "with --scope assessment: network, security or config (default all)")
+	cmd.Flags().BoolVar(&system, "include-system", false, "with --scope assessment: also assess kube-* and *-system namespaces")
+	cmd.Flags().BoolVar(&noAssess, "no-assessment", false, "leave the assessment out of the health report")
 	return cmd
 }
 

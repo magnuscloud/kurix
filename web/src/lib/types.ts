@@ -133,6 +133,10 @@ export interface Info {
   rca?: boolean;
   /** "Explain this" (an AI summary) is configured. Hidden when false. */
   explain?: boolean;
+  /** Networking, security and configuration assessments are available. */
+  assess?: boolean;
+  /** The multi-cluster view is available. */
+  clusters?: boolean;
 }
 
 // ---- Setup: AWS SSO and EKS discovery -------------------------------------
@@ -414,4 +418,117 @@ export interface RCAReport {
   };
   checked: string[];
   notes?: string[];
+}
+
+// ---- Assessments (networking, security, configuration) ---------------------
+
+export type AssessArea = "network" | "security" | "config";
+export type AssessSeverity = "High" | "Medium" | "Low";
+
+export interface AssessResource {
+  kind: string;
+  namespace?: string;
+  name: string;
+}
+
+export interface AssessFinding {
+  check: string;
+  area: AssessArea;
+  severity: AssessSeverity;
+  title: string;
+  resource: AssessResource;
+  message: string;
+  evidence: string[];
+  fix?: string;
+  command?: string;
+  /** The workload to diagnose when the finding is a symptom of a failure. */
+  workload?: AssessResource;
+}
+
+export interface AssessCounts {
+  high: number;
+  medium: number;
+  low: number;
+}
+
+export interface CheckResult {
+  id: string;
+  area: AssessArea;
+  title: string;
+  severity: AssessSeverity;
+  why: string;
+  failed: number;
+  skipped?: string;
+}
+
+export interface AreaSummary {
+  area: AssessArea;
+  title: string;
+  counts: AssessCounts;
+  checks: number;
+  passed: number;
+}
+
+export interface AssessReport {
+  context: string;
+  generatedAt: string;
+  counts: AssessCounts;
+  areas: AreaSummary[];
+  checks: CheckResult[];
+  findings: AssessFinding[];
+  scanned: {
+    namespaces: number;
+    workloads: number;
+    pods: number;
+    services: number;
+    ingresses: number;
+    networkPolicies: number;
+    roleBindings: number;
+    resourceQuotas: number;
+  };
+  skippedNamespaces?: string[];
+  unreadable?: string[];
+  notes?: string[];
+}
+
+// ---- Multi-cluster view -----------------------------------------------------
+
+export interface FleetCluster {
+  context: string;
+  source: string;
+  access?: Access;
+  account?: string;
+  region?: string;
+  server?: string;
+  active: boolean;
+  switchable: boolean;
+  scanned: boolean;
+  scannedAt?: string;
+  durationMs?: number;
+  error?: string;
+  status?: Status;
+  version?: string;
+  nodes: { total: number; ready: number; notReady: number; pressure: number; cordoned: number };
+  pods: { total: number; running: number; pending: number; failed: number; unhealthy: number; restarts: number };
+  deployments: { total: number; available: number; degraded: number; unavailable: number };
+  critical: number;
+  warning: number;
+  assessment: AssessCounts;
+  areas?: Partial<Record<AssessArea, AssessCounts>>;
+  top?: { severity: string; kind: string; text: string }[];
+}
+
+export interface FleetOverview {
+  clusters: FleetCluster[];
+  scanning?: boolean;
+  totals: {
+    clusters: number;
+    scanned: number;
+    unreachable: number;
+    critical: number;
+    warning: number;
+    nodes: number;
+    pods: number;
+    assessment: AssessCounts;
+  };
 }

@@ -13,7 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/magnuscloud/kurix/internal/assess"
 	"github.com/magnuscloud/kurix/internal/explain"
+	"github.com/magnuscloud/kurix/internal/fleet"
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/live"
 	"github.com/magnuscloud/kurix/internal/rca"
@@ -47,6 +49,16 @@ type Server struct {
 type Diagnoser interface {
 	Diagnose(ctx context.Context, t rca.Target) (*rca.Report, error)
 	DiagnoseAll(ctx context.Context, h *inspect.ClusterHealth, max int) []*rca.Report
+}
+
+// Assessor runs the networking, security and configuration assessment.
+type Assessor interface {
+	Assess(ctx context.Context, o assess.Options) (*assess.Report, error)
+}
+
+// Fleet summarises every cluster Kurix can reach.
+type Fleet interface {
+	Fleet(ctx context.Context, scan bool) (*fleet.Overview, error)
 }
 
 // WithExplainer enables "Explain this" with a configured AI provider.
@@ -92,6 +104,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/watch", s.watch)
 	mux.HandleFunc("GET /api/v1/rca", s.rca)
 	mux.HandleFunc("GET /api/v1/report", s.report)
+	mux.HandleFunc("GET /api/v1/assess", s.assess)
+	mux.HandleFunc("GET /api/v1/clusters", s.clusters)
 	if s.explain.Enabled() {
 		mux.HandleFunc("GET /api/v1/explain", s.explainRCA)
 	}
@@ -175,6 +189,8 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 		"rca":       true,
 		"explain":   s.explain.Enabled(),
 	}
+	_, body["assess"] = s.insp.(Assessor)
+	_, body["clusters"] = s.insp.(Fleet)
 	if u, ok := s.insp.(inspect.Unavailable); ok {
 		body["connected"] = false
 		body["connectionError"] = u.Reason.Error()
@@ -367,7 +383,30 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	var doc *report.Doc
 	name := "kurix-report"
-	if q.Get("name") != "" {
+	if q.Get("scope") == "assessment" {
+		o, err := assessOptions(r)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		a, ok := s.assessor(w, ctx)
+		if !ok {
+			return
+		}
+		rep, err := a.Assess(ctx, o)
+		if err != nil {
+			respond(w, s.log, func() (any, error) { return nil, err })
+			return
+		}
+		doc = report.AssessmentDoc(rep)
+		name = "kurix-assessment"
+		if o.Area != "" {
+			name += "-" + string(o.Area)
+		}
+		if rep.Context != "" {
+			name += "-" + rep.Context
+		}
+	} else if q.Get("name") != "" {
 		t, err := targetOf(r)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -390,7 +429,17 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 			respond(w, s.log, func() (any, error) { return nil, err })
 			return
 		}
-		doc = report.HealthDoc(h, d.DiagnoseAll(ctx, h, 15))
+		var ar *assess.Report
+		if a, ok := s.insp.(Assessor); ok {
+			// The assessment is part of the report; if it fails the
+			// health report is still useful.
+			if rep, err := a.Assess(ctx, assess.Options{}); err == nil {
+				ar = rep
+			} else {
+				s.log.Info("assessment for report failed", "err", err)
+			}
+		}
+		doc = report.HealthDoc(h, d.DiagnoseAll(ctx, h, 15), ar)
 		if h.Context != "" {
 			name += "-" + h.Context
 		}
@@ -449,4 +498,60 @@ func (s *Server) explainRCA(w http.ResponseWriter, r *http.Request) {
 	respond(w, s.log, func() (any, error) {
 		return map[string]string{"provider": s.explain.P.Name(), "markdown": text}, err
 	})
+}
+
+func assessOptions(r *http.Request) (assess.Options, error) {
+	q := r.URL.Query()
+	o := assess.Options{IncludeSystem: q.Get("system") == "1" || q.Get("system") == "true"}
+	if a := q.Get("area"); a != "" {
+		o.Area = assess.Area(strings.ToLower(a))
+		switch o.Area {
+		case assess.Network, assess.Security, assess.Config:
+		default:
+			return o, errors.New("area must be network, security or config")
+		}
+	}
+	return o, nil
+}
+
+// assessor returns the assessment engine, or writes why there is none.
+func (s *Server) assessor(w http.ResponseWriter, ctx context.Context) (Assessor, bool) {
+	if a, ok := s.insp.(Assessor); ok {
+		return a, true
+	}
+	if _, err := s.insp.Health(ctx); err != nil {
+		respond(w, s.log, func() (any, error) { return nil, err })
+		return nil, false
+	}
+	writeError(w, http.StatusNotImplemented, errors.New("assessments are not available"))
+	return nil, false
+}
+
+func (s *Server) assess(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := s.ctx(r)
+	defer cancel()
+	o, err := assessOptions(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	a, ok := s.assessor(w, ctx)
+	if !ok {
+		return
+	}
+	respond(w, s.log, func() (any, error) { return a.Assess(ctx, o) })
+}
+
+// clusters is the multi-cluster view. scan=1 starts a background scan of
+// every context (read-only); poll without it for the results.
+func (s *Server) clusters(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := s.ctx(r)
+	defer cancel()
+	f, ok := s.insp.(Fleet)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, errors.New("the multi-cluster view is not available"))
+		return
+	}
+	scan := r.URL.Query().Get("scan") == "1"
+	respond(w, s.log, func() (any, error) { return f.Fleet(ctx, scan) })
 }
