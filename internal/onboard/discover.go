@@ -398,6 +398,7 @@ func accessEntry(ctx context.Context, api EKSAPI, c Cluster, a Account) string {
 type instance struct {
 	id, name, state, ip, vpc, ssm string
 	tags                          map[string]string
+	launched                      time.Time
 }
 
 func listInstances(ctx context.Context, e EC2API, s SSMAPI) ([]instance, error) {
@@ -408,7 +409,7 @@ func listInstances(ctx context.Context, e EC2API, s SSMAPI) ([]instance, error) 
 	ping, perr := s.PingStatuses(ctx)
 	out := make([]instance, 0, len(all))
 	for _, i := range all {
-		in := instance{id: i.ID, name: i.Tags["Name"], state: i.State, ip: i.PrivateIP, vpc: i.VpcID, tags: i.Tags, ssm: "not managed"}
+		in := instance{id: i.ID, name: i.Tags["Name"], state: i.State, ip: i.PrivateIP, vpc: i.VpcID, tags: i.Tags, ssm: "not managed", launched: i.Launched}
 		if perr != nil {
 			in.ssm = "unknown"
 		} else if p, ok := ping[i.ID]; ok {

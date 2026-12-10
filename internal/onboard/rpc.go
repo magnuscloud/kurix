@@ -28,6 +28,7 @@ import (
 type Instance struct {
 	ID, State, PrivateIP, VpcID string
 	Tags                        map[string]string
+	Launched                    time.Time
 }
 
 // EC2API lists regions and instances (read-only).
@@ -196,6 +197,7 @@ type xmlInstance struct {
 	State     string `xml:"instanceState>name"`
 	PrivateIP string `xml:"privateIpAddress"`
 	VpcID     string `xml:"vpcId"`
+	Launch    string `xml:"launchTime"`
 	Tags      []struct {
 		Key   string `xml:"key"`
 		Value string `xml:"value"`
@@ -227,6 +229,7 @@ func (c ec2Client) DescribeInstances(ctx context.Context) ([]Instance, error) {
 		for _, r := range out.Reservations {
 			for _, x := range r.Instances {
 				in := Instance{ID: x.ID, State: x.State, PrivateIP: x.PrivateIP, VpcID: x.VpcID, Tags: map[string]string{}}
+				in.Launched, _ = time.Parse(time.RFC3339, x.Launch)
 				for _, t := range x.Tags {
 					in.Tags[t.Key] = t.Value
 				}

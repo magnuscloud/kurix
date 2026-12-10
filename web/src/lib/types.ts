@@ -568,6 +568,7 @@ export interface SavedCluster {
   version?: string;
   bastions?: Bastion[];
   bastionPinned?: boolean;
+  bastionName?: string;
   check?: ClusterCheck;
 }
 

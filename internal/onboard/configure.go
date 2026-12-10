@@ -158,7 +158,7 @@ func Configure(p Paths, s *State, sel []Selection, tools Tools) ([]Configured, e
 		}
 		switch access {
 		case AccessDirect:
-			c.Bastion, c.BastionPinned = "", false
+			c.Bastion, c.BastionPinned, c.BastionName = "", false, ""
 		case AccessSSM:
 			b := x.Bastion
 			if b == "" && len(c.Bastions) > 0 {
@@ -172,6 +172,12 @@ func Configure(p Paths, s *State, sel []Selection, tools Tools) ([]Configured, e
 			}
 			c.Bastion = b
 			c.BastionPinned = x.Bastion != ""
+			c.BastionName = ""
+			for _, cand := range c.Bastions {
+				if cand.ID == b {
+					c.BastionName = cand.Name // saved by Name tag: follows a replacement
+				}
+			}
 			if c.LocalPort == 0 {
 				c.LocalPort = nextPort()
 			}
@@ -299,9 +305,10 @@ func MergeClusters(fresh, saved []Cluster) []Cluster {
 		}
 		if o, ok := old[c.ID]; ok && o.Configured {
 			c.Access, c.Bastion, c.LocalPort, c.Context, c.Configured = o.Access, o.Bastion, o.LocalPort, o.Context, true
-			c.BastionPinned = o.BastionPinned
+			c.BastionPinned, c.BastionName = o.BastionPinned, o.BastionName
 			if c.Access == AccessSSM && !c.BastionPinned && len(c.Bastions) > 0 && c.Bastions[0].Score >= 10000 {
 				c.Bastion = c.Bastions[0].ID // the one a Wayfinder client file names wins
+				c.BastionName = c.Bastions[0].Name
 			}
 		}
 	}

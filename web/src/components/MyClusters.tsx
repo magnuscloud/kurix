@@ -355,7 +355,10 @@ function SavedRow({
             <option value="ssm">SSM tunnel</option>
           </select>
           {c.access === "ssm" && c.bastion && (
-            <div className="muted small">via {c.bastion}</div>
+            <div className="muted small">
+              via{" "}
+              {c.bastionName ? `${c.bastionName} (${c.bastion})` : c.bastion}
+            </div>
           )}
         </td>
         {showFleet && <FleetCells f={f} />}
@@ -576,7 +579,7 @@ function ClusterConfig({
                   {bastionLabel(b)}
                 </option>
               ))}
-              <option value={OTHER}>Other instance ID…</option>
+              <option value={OTHER}>Other instance ID (advanced)…</option>
             </select>
           </label>
           {pick === OTHER && (
@@ -592,6 +595,9 @@ function ClusterConfig({
       {access === "ssm" && pick !== OTHER && (
         <p className="muted small">
           {candidates.find((b) => b.id === pick)?.reason}
+          {candidates.find((b) => b.id === pick)?.name
+            ? ` · Saved by its Name tag "${candidates.find((b) => b.id === pick)?.name}": if the instance is replaced (an Auto Scaling group, a rebuild), Kurix finds the new one with the same name.`
+            : " · This instance has no Name tag, so it is saved by instance ID and will not follow a replacement."}
         </p>
       )}
       {access === "ssm" && pick === OTHER && manual && !idOk && (
@@ -642,7 +648,9 @@ function PrometheusConfig({ context }: { context: string }) {
       cur.reload();
       clearShared();
       window.dispatchEvent(new Event("kurix:refresh"));
-      setMsg(target ? "Saved. Charts will use it." : "Back to automatic discovery.");
+      setMsg(
+        target ? "Saved. Charts will use it." : "Back to automatic discovery.",
+      );
     } catch (e) {
       setMsg(undefined);
       setError(e instanceof Error ? e.message : String(e));
@@ -660,7 +668,12 @@ function PrometheusConfig({ context }: { context: string }) {
           onChange={(e) => setValue(e.target.value)}
         />
       </label>
-      <button type="button" className="btn" disabled={shown === (cur.data?.target ?? "")} onClick={() => void save(shown.trim())}>
+      <button
+        type="button"
+        className="btn"
+        disabled={shown === (cur.data?.target ?? "")}
+        onClick={() => void save(shown.trim())}
+      >
         Save Prometheus
       </button>
       {cur.data?.target && (

@@ -275,6 +275,12 @@ const maxBastionTries = 4
 // caller should remember it. On failure the error says in plain words what
 // happened and what to do next.
 func StartTunnelAuto(ctx context.Context, p Paths, c Cluster) (*Tunnel, error) {
+	// A bastion saved by Name tag is looked up now: it may have been replaced.
+	if c.BastionName != "" {
+		if id, ok := ResolveBastion(ctx, p, c); ok {
+			c.Bastion = id
+		}
+	}
 	cands := []string{c.Bastion}
 	for _, b := range c.Bastions {
 		if b.ID != "" && b.ID != c.Bastion && b.Usable() && len(cands) < maxBastionTries {
@@ -332,3 +338,44 @@ func ExplainTunnel(c Cluster, err error, tried []string) error {
 // PortOpen reports whether something accepts connections on 127.0.0.1:port,
 // which a live tunnel does and a dead one does not.
 func PortOpen(port int) bool { return dialable(port) }
+
+// ResolveBastion finds the running, SSM-online instance that carries the
+// cluster's saved bastion Name tag in the cluster's VPC, the newest if there
+// are several (after an Auto Scaling replacement). ok is false when it cannot
+// say (no permission to list instances, or none match), and the caller falls
+// back to the saved instance ID and the other candidates.
+func ResolveBastion(ctx context.Context, p Paths, c Cluster) (string, bool) {
+	if c.BastionName == "" {
+		return "", false
+	}
+	creds, err := ClusterCredentials(p, c)
+	if err != nil {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cfg := accountConfig(c.Region, creds)
+	all, err := listInstances(ctx, SDK{}.EC2(cfg), SDK{}.SSM(cfg))
+	if err != nil {
+		return "", false
+	}
+	return pickByName(all, c.BastionName, c.VpcID)
+}
+
+// pickByName chooses among instances by Name tag.
+func pickByName(all []instance, name, vpc string) (string, bool) {
+	var best *instance
+	for i := range all {
+		in := &all[i]
+		if in.name != name || in.state != "running" || in.ssm != "Online" || (vpc != "" && in.vpc != "" && in.vpc != vpc) {
+			continue
+		}
+		if best == nil || in.launched.After(best.launched) {
+			best = in
+		}
+	}
+	if best == nil {
+		return "", false
+	}
+	return best.id, true
+}

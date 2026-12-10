@@ -630,6 +630,7 @@ type SavedCluster struct {
 	// the person chose the bastion.
 	Bastions      []onboard.Bastion     `json:"bastions,omitempty"`
 	BastionPinned bool                  `json:"bastionPinned,omitempty"`
+	BastionName   string                `json:"bastionName,omitempty"`
 	Check         *connect.ClusterCheck `json:"check,omitempty"`
 }
 
@@ -650,7 +651,7 @@ func (s *Service) Clusters() (*ClusterList, error) {
 	out := &ClusterList{Saved: []SavedCluster{}, Available: []SavedCluster{}}
 	for _, c := range st.Clusters {
 		sc := SavedCluster{ID: c.ID, Name: c.Name, AccountID: c.AccountID, AccountName: c.AccountName, Region: c.Region,
-			Context: c.Context, Access: c.Access, Bastion: c.Bastion, Version: c.Version, Bastions: c.Bastions, BastionPinned: c.BastionPinned}
+			Context: c.Context, Access: c.Access, Bastion: c.Bastion, Version: c.Version, Bastions: c.Bastions, BastionPinned: c.BastionPinned, BastionName: c.BastionName}
 		if c.Configured {
 			if ck, ok := checks[c.Context]; ok {
 				ck := ck

@@ -168,6 +168,10 @@ type Cluster struct {
 	Hidden bool `json:"hidden,omitempty"`
 	// BastionPinned: the person chose the bastion; rescans keep it.
 	BastionPinned bool `json:"bastionPinned,omitempty"`
+	// BastionName is the bastion's Name tag. With it, the tunnel finds the
+	// bastion again by name when the instance is replaced (an Auto Scaling
+	// group, a rebuild); Bastion is then just the last instance that worked.
+	BastionName string `json:"bastionName,omitempty"`
 }
 
 // Problem is something discovery could not read. It is reported, not fatal.
@@ -200,6 +204,9 @@ func LoadState(p Paths) (*State, error) {
 	var s State
 	if err := json.Unmarshal(b, &s); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", p.State, err)
+	}
+	for i := range s.Clusters {
+		syncBastionName(&s.Clusters[i])
 	}
 	return &s, nil
 }
@@ -251,4 +258,19 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// syncBastionName gives a cluster that tunnels through a bastion known only
+// by instance ID that instance's Name tag, when discovery saw one, so the
+// choice survives the instance being replaced.
+func syncBastionName(c *Cluster) {
+	if c.Access != AccessSSM || c.Bastion == "" || c.BastionName != "" {
+		return
+	}
+	for _, b := range c.Bastions {
+		if b.ID == c.Bastion && b.Name != "" {
+			c.BastionName = b.Name
+			return
+		}
+	}
 }
