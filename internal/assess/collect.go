@@ -48,7 +48,9 @@ type snapshot struct {
 
 // lists returns the LIST calls each area needs.
 func lists(cs kubernetes.Interface, s *snapshot, area Area) []listCall {
-	all := metav1.ListOptions{}
+	// ResourceVersion "0" lets the API server answer from its own watch cache:
+	// much cheaper than a consistent read from etcd, and nothing here needs one.
+	all := metav1.ListOptions{ResourceVersion: "0"}
 	core, apps, batch, netv1, rbac := cs.CoreV1(), cs.AppsV1(), cs.BatchV1(), cs.NetworkingV1(), cs.RbacV1()
 	calls := []listCall{
 		{"namespaces", nil, func(ctx context.Context) error {
@@ -80,7 +82,7 @@ func lists(cs kubernetes.Interface, s *snapshot, area Area) []listCall {
 			return err
 		}},
 		{"events", []Area{Network}, func(ctx context.Context) error {
-			l, err := core.Events("").List(ctx, metav1.ListOptions{FieldSelector: "type=" + corev1.EventTypeWarning})
+			l, err := core.Events("").List(ctx, metav1.ListOptions{FieldSelector: "type=" + corev1.EventTypeWarning, ResourceVersion: "0"})
 			if err == nil {
 				s.events = l.Items
 			}
@@ -217,7 +219,7 @@ type listCall struct {
 	run   func(context.Context) error
 }
 
-// collect lists everything in parallel (at most 6 at a time). A
+// collect lists everything in parallel (at most 3 at a time: over an SSM tunnel more only slow each other down). A
 // permission error marks the kind unreadable; any other error fails.
 func collect(ctx context.Context, cs kubernetes.Interface, area Area) (*snapshot, error) {
 	s := &snapshot{readable: map[string]bool{}}
@@ -226,7 +228,7 @@ func collect(ctx context.Context, cs kubernetes.Interface, area Area) (*snapshot
 		mu   sync.Mutex
 		wg   sync.WaitGroup
 		errs []error
-		sem  = make(chan struct{}, 6)
+		sem  = make(chan struct{}, 3)
 	)
 	denied := 0
 	for _, c := range calls {

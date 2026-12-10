@@ -172,9 +172,7 @@ func (m *Manager) warmOne(ctx context.Context, name string) error {
 		m.conns[name] = cn
 	}
 	m.mu.Unlock()
-	// Start the WATCH-fed caches now, so the cluster's lists are already in
-	// memory when it is picked.
-	m.startInformers(cn)
+	m.queueInformers()
 	m.keepAliveOnce.Do(func() { go m.keepAlive() })
 	return nil
 }
@@ -233,4 +231,52 @@ func (m *Manager) explainFor(name string, err error) error {
 		}
 	}
 	return errors.New(explainConnect(err))
+}
+
+// queueInformers starts the WATCH-fed caches of the saved clusters one at a
+// time, after the cluster in use has loaded its own. Loading every cluster's
+// pods, events and the rest at once over several SSM tunnels starves them
+// all: list responses time out half-read and nothing finishes. Waiting a
+// turn finishes each, and switching to a saved cluster is then instant.
+func (m *Manager) queueInformers() {
+	if !m.Informers || !m.informersBusy.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer m.informersBusy.Store(false)
+		for round := 0; round < 3; round++ {
+			m.mu.RLock()
+			var todo []*conn
+			seen := map[*conn]bool{}
+			for _, c := range m.conns {
+				if c.pinned && c.stop == nil && !seen[c] {
+					seen[c] = true
+					todo = append(todo, c)
+				}
+			}
+			active := m.active
+			m.mu.RUnlock()
+			if len(todo) == 0 {
+				return
+			}
+			if active != nil {
+				waitSynced(active, 2*time.Minute)
+			}
+			for _, c := range todo {
+				m.startInformers(c)
+				waitSynced(c, 2*time.Minute)
+			}
+		}
+	}()
+}
+
+// waitSynced waits until the connection's caches have loaded, up to max.
+func waitSynced(c *conn, max time.Duration) {
+	deadline := time.Now().Add(max)
+	for time.Now().Before(deadline) {
+		if c.insp.CacheSynced() || c.clientset == nil {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/client-go/informers"
@@ -34,6 +35,7 @@ type Manager struct {
 
 	keepAliveOnce sync.Once
 	assessC       assessCache
+	informersBusy atomic.Bool
 
 	opts  kube.Options
 	paths onboard.Paths

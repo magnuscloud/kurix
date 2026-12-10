@@ -181,3 +181,16 @@ func (in *Inspector) serverVersion() string {
 	}
 	return in.ver.v
 }
+
+// CacheSynced reports whether every informer has finished its first LIST.
+func (in *Inspector) CacheSynced() bool {
+	if in.cache == nil {
+		return false
+	}
+	for _, f := range in.cache.synced {
+		if !f() {
+			return false
+		}
+	}
+	return true
+}

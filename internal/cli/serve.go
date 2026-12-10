@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
-	"io"
+	"github.com/go-logr/logr"
 	"log/slog"
 	"net"
 	"net/http"
@@ -57,8 +57,9 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 			if verbose {
 				level = slog.LevelInfo
 			} else {
-				klog.SetOutput(io.Discard)
-				klog.LogToStderr(false)
+				// client-go logs through klog, and klog still prints errors to
+				// stderr after SetOutput. Route everything to a logger that drops it.
+				klog.SetLogger(logr.Discard())
 			}
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)

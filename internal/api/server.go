@@ -86,7 +86,7 @@ func NewServer(insp Inspector, ui fs.FS, log *slog.Logger, opts ...Option) *Serv
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{insp: insp, ui: ui, log: log, timeout: 30 * time.Second}
+	s := &Server{insp: insp, ui: ui, log: log, timeout: 90 * time.Second}
 	for _, o := range opts {
 		o(s)
 	}

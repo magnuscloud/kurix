@@ -115,6 +115,13 @@ func (m *Manager) Assess(ctx context.Context, o assess.Options) (*assess.Report,
 // active, so the first visit to Networking or Security finds it ready.
 func (m *Manager) prewarmAssess() {
 	go func() {
+		// Let the cluster's own caches load first: the two compete for the
+		// same tunnel.
+		if in, err := m.Current(); err == nil {
+			for i := 0; i < 120 && !in.CacheSynced() && m.Informers; i++ {
+				time.Sleep(500 * time.Millisecond)
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		_, _ = m.Assess(ctx, assess.Options{})
