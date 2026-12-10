@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/brand/kurix-logo-light.svg" alt="Kurix" width="240"></p>
+
 # Kurix
 
 **Intelligent Kubernetes Operations**
