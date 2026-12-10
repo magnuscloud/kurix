@@ -154,7 +154,8 @@ func (s *Server) snap(h http.HandlerFunc) http.HandlerFunc {
 			w.Header().Set(CachedHeader, at.Format(time.RFC3339))
 			_, _ = w.Write(body)
 		}
-		if !have {
+		if !have || r.Header.Get("Cache-Control") == "no-cache" {
+			// No saved copy, or the person asked for fresh data: wait for it.
 			select {
 			case <-done:
 				serveLive()

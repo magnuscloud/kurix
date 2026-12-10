@@ -100,6 +100,21 @@ export function clearShared() {
 // its response from here once (so later reloads and live updates still fetch
 // fresh data) instead of waiting for the cluster.
 const WARM_MS = 90_000;
+let forceNext = false;
+
+/**
+ * The next requests skip every cache (this page's, the server's and the
+ * saved copy): used by a page's Refresh button.
+ */
+export function forceRefresh() {
+  forceNext = true;
+  recent.clear();
+  warmed.clear();
+  window.setTimeout(() => {
+    forceNext = false;
+  }, 1_000);
+}
+
 const warmed = new Map<string, { at: number; promise: Promise<unknown> }>();
 
 // Saved data. When the server answers a list view from its disk snapshot (it
@@ -205,9 +220,9 @@ function get<T>(
     promise = hit.promise as Promise<T>;
   } else {
     // Not tied to one caller's signal: others may share this response.
-    promise = fetch(url, { headers: { Accept: "application/json" } }).then(
-      (r) => parse<T>(noteResponse(r)),
-    );
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (forceNext) headers["Cache-Control"] = "no-cache";
+    promise = fetch(url, { headers }).then((r) => parse<T>(noteResponse(r)));
     const entry: {
       at: number;
       settledAt?: number;

@@ -86,8 +86,12 @@ export function useApi<T>(
     return () => window.removeEventListener("kurix:refresh", reload);
   }, [reload]);
 
+  // Automatic refreshes are at most once a minute (a page's Refresh button
+  // gets fresh data on demand); only deliberate fast polls, such as watching a
+  // scan or a tunnel open, run quicker.
+  const floor = intervalMs > 5_000 ? Math.max(intervalMs, 60_000) : intervalMs;
   const every =
-    connected && liveKinds?.length ? Math.max(intervalMs, 120_000) : intervalMs;
+    connected && liveKinds?.length ? Math.max(floor, 120_000) : floor;
   useEffect(() => {
     if (!every) return;
     const id = window.setInterval(reload, every);

@@ -37,6 +37,19 @@ type swrEntry[T any] struct {
 
 func (c *swr[T]) get(ctx context.Context, key string, refreshAfter, maxAge time.Duration, run func(context.Context) (T, error)) (T, error) {
 	var zero T
+	if Forced(ctx) {
+		// A Refresh click: run now, replacing what is kept.
+		v, err := run(context.WithoutCancel(ctx))
+		if err == nil {
+			c.mu.Lock()
+			if c.entries == nil {
+				c.entries, c.inflight = map[string]*swrEntry[T]{}, map[string]chan struct{}{}
+			}
+			c.entries[key] = &swrEntry[T]{val: v, at: time.Now()}
+			c.mu.Unlock()
+		}
+		return v, err
+	}
 	for {
 		c.mu.Lock()
 		if c.entries == nil {
@@ -159,3 +172,11 @@ func (m *Manager) prewarmAssess() {
 		_, _ = m.Assess(ctx, assess.Options{})
 	}()
 }
+
+type forcedKey struct{}
+
+// WithForce marks a request that wants fresh data, not a kept result.
+func WithForce(ctx context.Context) context.Context { return context.WithValue(ctx, forcedKey{}, true) }
+
+// Forced reports whether ctx came from WithForce.
+func Forced(ctx context.Context) bool { v, _ := ctx.Value(forcedKey{}).(bool); return v }

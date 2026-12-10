@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/magnuscloud/kurix/internal/connect"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -199,7 +200,11 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 }
 
 func (s *Server) ctx(r *http.Request) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(r.Context(), s.timeout)
+	ctx := r.Context()
+	if r.Header.Get("Cache-Control") == "no-cache" {
+		ctx = connect.WithForce(ctx) // the page's Refresh button: skip kept results
+	}
+	return context.WithTimeout(ctx, s.timeout)
 }
 
 func (s *Server) info(w http.ResponseWriter, _ *http.Request) {

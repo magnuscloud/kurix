@@ -1,3 +1,4 @@
+import { forceRefresh } from "../lib/api";
 import type { ReactNode } from "react";
 import { useLive } from "../lib/live";
 
@@ -13,7 +14,16 @@ interface PageProps {
 }
 
 /** Common page frame: title bar, refresh control, error banner. */
-export function Page({ title, subtitle, actions, loading, error, refreshedAt, onRefresh, children }: PageProps) {
+export function Page({
+  title,
+  subtitle,
+  actions,
+  loading,
+  error,
+  refreshedAt,
+  onRefresh,
+  children,
+}: PageProps) {
   const { connected: live } = useLive();
   return (
     <section className="page">
@@ -25,7 +35,15 @@ export function Page({ title, subtitle, actions, loading, error, refreshedAt, on
         <div className="page-actions">
           {actions}
           {onRefresh && (
-            <button type="button" className="btn" onClick={onRefresh} disabled={loading}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                forceRefresh();
+                onRefresh();
+              }}
+              disabled={loading}
+            >
               Refresh
             </button>
           )}
@@ -33,7 +51,10 @@ export function Page({ title, subtitle, actions, loading, error, refreshedAt, on
       </header>
       {refreshedAt && (
         <p className="muted small">
-          Updated {refreshedAt.toLocaleTimeString()} · {live ? "live: changes appear as they happen" : "auto-refresh every 30s"}
+          Updated {refreshedAt.toLocaleTimeString()} ·{" "}
+          {live
+            ? "live: changes appear as they happen"
+            : "auto-refresh every 30s"}
         </p>
       )}
       {error && (
