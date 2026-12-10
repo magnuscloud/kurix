@@ -89,7 +89,14 @@ export function Clusters() {
         </button>
       }
     >
-      {canSwitch && <MyClusters signedIn={signedIn} inventoryTick={0} />}
+      {canSwitch ? (
+        <MyClusters
+          signedIn={signedIn}
+          inventoryTick={0}
+          fleet={data?.clusters ?? []}
+          renderDetail={(f) => <ClusterDetail c={f} />}
+        />
+      ) : null}
       {busy && (
         <div className="card connecting" role="status">
           <span className="spinner" aria-hidden /> Reading every cluster
@@ -141,7 +148,7 @@ export function Clusters() {
           />
         </div>
       )}
-      {data && (
+      {data && !canSwitch && (
         <div className="card">
           {data.clusters.length === 0 ? (
             <Empty>

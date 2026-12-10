@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { age } from "../lib/format";
 import { setup } from "../lib/api";
-import { accessLabel, bastionLabel, looksLikeRegion } from "../lib/setup";
-import type { Access, Account, SavedCluster } from "../lib/types";
+import { bastionLabel, looksLikeRegion } from "../lib/setup";
+import type { Access, Account, FleetCluster, SavedCluster } from "../lib/types";
+import { StatusBadge } from "./StatusBadge";
 import { useApi } from "../lib/useApi";
 
 function ErrorLine({ error }: { error?: string }) {
@@ -23,13 +25,23 @@ function ErrorLine({ error }: { error?: string }) {
 export function MyClusters({
   signedIn,
   inventoryTick,
+  fleet,
+  renderDetail,
 }: {
   signedIn: boolean;
   inventoryTick: number;
+  /** Health and findings per context; adds those columns to the table. */
+  fleet?: FleetCluster[];
+  renderDetail?: (c: FleetCluster) => ReactNode;
 }) {
+  const [open, setOpen] = useState<string>();
   const list = useApi((s) => setup.clusters(s), [inventoryTick], 0);
   const saved = list.data?.saved ?? [];
   const available = list.data?.available ?? [];
+  const fleetBy = new Map((fleet ?? []).map((f) => [f.context, f]));
+  const savedContexts = new Set(saved.map((c) => c.context));
+  const others = (fleet ?? []).filter((f) => !savedContexts.has(f.context));
+  const cols = fleet ? 8 : 4;
   const checking = saved.some((c) => c.check?.state === "checking");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<string>();
@@ -86,7 +98,7 @@ export function MyClusters({
         parallel, and keeps it open, so picking a cluster is instant. Private
         clusters connect through an SSM tunnel on their bastion host.
       </p>
-      {saved.length === 0 ? (
+      {saved.length === 0 && others.length === 0 ? (
         <p className="muted">
           No clusters yet. They appear here after a scan, or add one below.
         </p>
@@ -95,29 +107,79 @@ export function MyClusters({
           <thead>
             <tr>
               <th>Cluster</th>
-              <th>Account</th>
-              <th>Region</th>
-              <th>Access</th>
               <th>Connection</th>
+              <th>Access</th>
+              {fleet && (
+                <>
+                  <th>Health</th>
+                  <th>Findings</th>
+                  <th>Assessment (H / M / L)</th>
+                  <th>Scanned</th>
+                </>
+              )}
               <th />
             </tr>
           </thead>
           <tbody>
-            {saved.map((c) => (
-              <SavedRow
-                key={c.id}
-                c={c}
-                signedIn={signedIn}
-                busy={busy}
-                onConnect={() => connect(c.context)}
-                onCheck={() =>
-                  run("check:" + c.id, () => setup.checkClusters([c.id]))
-                }
-                onRemove={() =>
-                  run("remove:" + c.id, () => setup.removeCluster(c.id))
-                }
-                onChanged={list.reload}
-              />
+            {saved.map((c) => {
+              const f = fleetBy.get(c.context);
+              return (
+                <Fragment key={c.id}>
+                  <SavedRow
+                    c={c}
+                    f={f}
+                    showFleet={!!fleet}
+                    signedIn={signedIn}
+                    busy={busy}
+                    isOpen={open === c.context}
+                    onToggle={() =>
+                      setOpen(open === c.context ? undefined : c.context)
+                    }
+                    onConnect={() => connect(c.context)}
+                    onCheck={() =>
+                      run("check:" + c.id, () => setup.checkClusters([c.id]))
+                    }
+                    onRemove={() =>
+                      run("remove:" + c.id, () => setup.removeCluster(c.id))
+                    }
+                    onChanged={list.reload}
+                  />
+                  {open === c.context && f && renderDetail && (
+                    <tr className="detail">
+                      <td colSpan={cols + 1}>{renderDetail(f)}</td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+            {others.map((f) => (
+              <Fragment key={f.context}>
+                <tr>
+                  <td>
+                    <strong>{f.context}</strong>
+                    <div className="muted small">From your kubeconfig</div>
+                  </td>
+                  <td className="muted">-</td>
+                  <td className="muted">-</td>
+                  <FleetCells f={f} />
+                  <td className="row-actions">
+                    {f.active ? (
+                      <span className="badge badge-healthy">In use</span>
+                    ) : f.switchable ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={!!busy}
+                        onClick={() => connect(f.context)}
+                      >
+                        {busy === "connect:" + f.context
+                          ? "Connecting…"
+                          : "Open"}
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              </Fragment>
             ))}
           </tbody>
         </table>
@@ -156,18 +218,92 @@ function statusOf(
   return { label: "Not checked", cls: "badge-warning" };
 }
 
+function FleetCells({ f }: { f?: FleetCluster }) {
+  if (!f || !f.scanned)
+    return (
+      <>
+        <td className="muted">Not scanned</td>
+        <td className="muted">-</td>
+        <td className="muted">-</td>
+        <td className="muted">-</td>
+      </>
+    );
+  const reachable = !!f.status;
+  return (
+    <>
+      <td>
+        {reachable ? (
+          <>
+            <StatusBadge status={f.status!} />
+            <div className="muted small">
+              {f.nodes.ready}/{f.nodes.total} nodes · {f.pods.total} pods
+              {f.pods.unhealthy ? ` (${f.pods.unhealthy} unhealthy)` : ""}
+            </div>
+          </>
+        ) : (
+          <StatusBadge status="critical" label="Unreachable" />
+        )}
+      </td>
+      <td>
+        {reachable ? (
+          <>
+            {f.critical > 0 && (
+              <StatusBadge status="critical" label={`${f.critical} critical`} />
+            )}
+            {f.warning > 0 && (
+              <StatusBadge status="warning" label={`${f.warning} warning`} />
+            )}
+            {f.critical + f.warning === 0 && (
+              <span className="muted">none</span>
+            )}
+          </>
+        ) : (
+          "-"
+        )}
+      </td>
+      <td>
+        {reachable ? (
+          <span className="hml">
+            <span className={f.assessment.high ? "sev-high" : "muted"}>
+              {f.assessment.high}
+            </span>{" "}
+            /{" "}
+            <span className={f.assessment.medium ? "sev-medium" : "muted"}>
+              {f.assessment.medium}
+            </span>{" "}
+            / <span className="muted">{f.assessment.low}</span>
+          </span>
+        ) : (
+          "-"
+        )}
+      </td>
+      <td className="muted small">
+        {f.scannedAt ? `${age(f.scannedAt)} ago` : "-"}
+      </td>
+    </>
+  );
+}
+
 function SavedRow({
   c,
+  f,
+  showFleet,
   signedIn,
   busy,
+  isOpen,
+  onToggle,
   onConnect,
   onCheck,
   onRemove,
   onChanged,
 }: {
   c: SavedCluster;
+  f?: FleetCluster;
+  showFleet: boolean;
   signedIn: boolean;
   busy?: string;
+  isOpen: boolean;
+  onToggle: () => void;
   onConnect: () => void;
   onCheck: () => void;
   onRemove: () => void;
@@ -183,23 +319,46 @@ function SavedRow({
     <>
       <tr>
         <td>
-          <strong>{c.name}</strong>
-          {c.version && (
-            <div className="muted small">Kubernetes {c.version}</div>
+          {showFleet ? (
+            <button
+              type="button"
+              className="link-button"
+              aria-expanded={isOpen}
+              onClick={onToggle}
+            >
+              <strong>{c.name}</strong>
+            </button>
+          ) : (
+            <strong>{c.name}</strong>
           )}
-        </td>
-        <td>{c.accountName || c.accountId}</td>
-        <td>{c.region}</td>
-        <td>
-          {accessLabel(c.access)}
-          {c.access === "ssm" && c.bastion && (
-            <div className="muted small">via {c.bastion}</div>
-          )}
+          <div className="muted small">
+            {[c.accountName || c.accountId, c.region, c.version]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
         </td>
         <td>
           <span className={`badge ${st.cls}`}>{st.label}</span>
           {st.detail && <div className="muted small">{st.detail}</div>}
         </td>
+        <td>
+          <select
+            aria-label={`Access for ${c.name}`}
+            value={editing ? wanted : c.access}
+            disabled={!!busy}
+            onChange={(e) => {
+              setWanted(e.target.value as Access);
+              setEditing(true);
+            }}
+          >
+            <option value="direct">Direct</option>
+            <option value="ssm">SSM tunnel</option>
+          </select>
+          {c.access === "ssm" && c.bastion && (
+            <div className="muted small">via {c.bastion}</div>
+          )}
+        </td>
+        {showFleet && <FleetCells f={f} />}
         <td className="row-actions">
           <button
             type="button"
@@ -245,7 +404,7 @@ function SavedRow({
       </tr>
       {editing && (
         <tr className="edit-row">
-          <td colSpan={6}>
+          <td colSpan={showFleet ? 8 : 4}>
             <ClusterConfig
               c={c}
               initialAccess={wanted}
