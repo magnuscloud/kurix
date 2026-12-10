@@ -610,7 +610,7 @@ func (in *Inspector) clusterMetrics(ctx context.Context, ns string) ([]PodMetric
 	if rc == nil {
 		return nil, apierrors.NewNotFound(corev1.Resource("metrics"), "metrics.k8s.io")
 	}
-	raw, err := rc.Get().AbsPath("/apis/metrics.k8s.io/v1beta1/namespaces/" + ns + "/pods").DoRaw(ctx)
+	raw, err := rc.Get().SetHeader("Accept", "application/json").AbsPath("/apis/metrics.k8s.io/v1beta1/namespaces/" + ns + "/pods").DoRaw(ctx)
 	if err != nil {
 		return nil, err
 	}
