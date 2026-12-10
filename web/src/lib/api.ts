@@ -50,11 +50,19 @@ async function parse<T>(res: Response): Promise<T> {
  * POSTs to the local setup API. The X-Kurix-Request header and JSON body
  * are what the server checks to know the request came from this page.
  */
-async function post<T>(path: string, body: unknown = {}, signal?: AbortSignal): Promise<T> {
+async function post<T>(
+  path: string,
+  body: unknown = {},
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     method: "POST",
     signal,
-    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Kurix-Request": "1" },
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "X-Kurix-Request": "1",
+    },
     body: JSON.stringify(body),
   });
   return parse<T>(res);
@@ -69,21 +77,63 @@ const recent = new Map<string, { at: number; promise: Promise<unknown> }>();
 /** Forgets shared responses, e.g. after switching to another cluster. */
 export function clearShared() {
   recent.clear();
+  warmed.clear();
 }
 
-function get<T>(path: string, params: Record<string, string | number | undefined> = {}, signal?: AbortSignal): Promise<T> {
+// Responses fetched ahead of time. A page that opens within WARM_MS takes
+// its response from here once (so later reloads and live updates still fetch
+// fresh data) instead of waiting for the cluster.
+const WARM_MS = 90_000;
+const warmed = new Map<string, { at: number; promise: Promise<unknown> }>();
+
+function warm(
+  path: string,
+  params: Record<string, string | number | undefined> = {},
+): Promise<unknown> {
+  const url = urlFor(path, params);
+  const hit = warmed.get(url);
+  if (hit && Date.now() - hit.at < WARM_MS) return hit.promise;
+  const promise = fetch(url, { headers: { Accept: "application/json" } }).then(
+    (r) => parse<unknown>(r),
+  );
+  warmed.set(url, { at: Date.now(), promise });
+  promise.catch(() => {
+    if (warmed.get(url)?.promise === promise) warmed.delete(url);
+  });
+  return promise;
+}
+
+function urlFor(
+  path: string,
+  params: Record<string, string | number | undefined>,
+): string {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== "") qs.set(k, String(v));
   }
-  const url = `${BASE}${path}${qs.size ? `?${qs}` : ""}`;
+  return `${BASE}${path}${qs.size ? `?${qs}` : ""}`;
+}
+
+function get<T>(
+  path: string,
+  params: Record<string, string | number | undefined> = {},
+  signal?: AbortSignal,
+): Promise<T> {
+  const url = urlFor(path, params);
   const hit = recent.get(url);
   let promise: Promise<T>;
-  if (hit && Date.now() - hit.at < SHARE_MS) {
+  const ahead = warmed.get(url);
+  if (ahead) warmed.delete(url);
+  if (ahead && Date.now() - ahead.at < WARM_MS) {
+    promise = ahead.promise as Promise<T>;
+    recent.set(url, { at: Date.now(), promise });
+  } else if (hit && Date.now() - hit.at < SHARE_MS) {
     promise = hit.promise as Promise<T>;
   } else {
     // Not tied to one caller's signal: others may share this response.
-    promise = fetch(url, { headers: { Accept: "application/json" } }).then((r) => parse<T>(r));
+    promise = fetch(url, { headers: { Accept: "application/json" } }).then(
+      (r) => parse<T>(r),
+    );
     recent.set(url, { at: Date.now(), promise });
     promise.catch(() => {
       if (recent.get(url)?.promise === promise) recent.delete(url);
@@ -91,8 +141,13 @@ function get<T>(path: string, params: Record<string, string | number | undefined
   }
   if (!signal) return promise;
   return new Promise<T>((resolve, reject) => {
-    if (signal.aborted) return reject(new DOMException("Aborted", "AbortError"));
-    signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    if (signal.aborted)
+      return reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener(
+      "abort",
+      () => reject(new DOMException("Aborted", "AbortError")),
+      { once: true },
+    );
     promise.then(resolve, reject);
   });
 }
@@ -101,24 +156,45 @@ export const api = {
   info: (signal?: AbortSignal) => get<Info>("/info", {}, signal),
   health: (signal?: AbortSignal) => get<ClusterHealth>("/health", {}, signal),
   nodes: (signal?: AbortSignal) => get<NodeInfo[]>("/nodes", {}, signal),
-  pods: (namespace?: string, signal?: AbortSignal) => get<PodInfo[]>("/pods", { namespace }, signal),
+  pods: (namespace?: string, signal?: AbortSignal) =>
+    get<PodInfo[]>("/pods", { namespace }, signal),
   deployments: (namespace?: string, signal?: AbortSignal) =>
     get<DeploymentInfo[]>("/deployments", { namespace }, signal),
-  events: (opts: { namespace?: string; warningsOnly?: boolean; limit?: number }, signal?: AbortSignal) =>
+  events: (
+    opts: { namespace?: string; warningsOnly?: boolean; limit?: number },
+    signal?: AbortSignal,
+  ) =>
     get<EventInfo[]>(
       "/events",
-      { namespace: opts.namespace, type: opts.warningsOnly ? "Warning" : undefined, limit: opts.limit },
+      {
+        namespace: opts.namespace,
+        type: opts.warningsOnly ? "Warning" : undefined,
+        limit: opts.limit,
+      },
       signal,
     ),
   rca: (t: RCATarget, signal?: AbortSignal) =>
-    get<RCAReport>("/rca", { namespace: t.namespace, kind: t.kind, name: t.name }, signal),
+    get<RCAReport>(
+      "/rca",
+      { namespace: t.namespace, kind: t.kind, name: t.name },
+      signal,
+    ),
   /** The assessment of every area; pages filter it, so they share one request. */
   assess: (includeSystem = false, signal?: AbortSignal) =>
-    get<AssessReport>("/assess", { system: includeSystem ? 1 : undefined }, signal),
+    get<AssessReport>(
+      "/assess",
+      { system: includeSystem ? 1 : undefined },
+      signal,
+    ),
   /** The multi-cluster view; scan starts a background scan of every context. */
-  clusters: (scan = false, signal?: AbortSignal) => get<FleetOverview>("/clusters", { scan: scan ? 1 : undefined }, signal),
+  clusters: (scan = false, signal?: AbortSignal) =>
+    get<FleetOverview>("/clusters", { scan: scan ? 1 : undefined }, signal),
   explain: (t: RCATarget, signal?: AbortSignal) =>
-    get<{ provider: string; markdown: string }>("/explain", { namespace: t.namespace, kind: t.kind, name: t.name }, signal),
+    get<{ provider: string; markdown: string }>(
+      "/explain",
+      { namespace: t.namespace, kind: t.kind, name: t.name },
+      signal,
+    ),
 };
 
 /** URL that downloads a report: the cluster's, or one workload's RCA. */
@@ -133,7 +209,11 @@ export function reportURL(format: "md" | "pdf", t?: RCATarget): string {
 }
 
 /** URL that downloads the assessment report, optionally of one area. */
-export function assessReportURL(format: "md" | "pdf", area?: AssessArea, includeSystem = false): string {
+export function assessReportURL(
+  format: "md" | "pdf",
+  area?: AssessArea,
+  includeSystem = false,
+): string {
   const qs = new URLSearchParams({ format, scope: "assessment" });
   if (area) qs.set("area", area);
   if (includeSystem) qs.set("system", "1");
@@ -141,7 +221,14 @@ export function assessReportURL(format: "md" | "pdf", area?: AssessArea, include
 }
 
 /** Kinds Kurix can diagnose. */
-export const DIAGNOSABLE = ["Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod"];
+export const DIAGNOSABLE = [
+  "Deployment",
+  "StatefulSet",
+  "DaemonSet",
+  "Job",
+  "CronJob",
+  "Pod",
+];
 
 /** The RCA page for a workload. */
 export function rcaPath(t: RCATarget): string {
@@ -149,48 +236,99 @@ export function rcaPath(t: RCATarget): string {
 }
 
 /** The RCA target of a health finding ("ns/name"), if it can be diagnosed. */
-export function findingTarget(f: { kind: string; name: string }): RCATarget | undefined {
+export function findingTarget(f: {
+  kind: string;
+  name: string;
+}): RCATarget | undefined {
   const i = f.name.indexOf("/");
   if (i < 0 || !DIAGNOSABLE.includes(f.kind)) return undefined;
-  return { kind: f.kind, namespace: f.name.slice(0, i), name: f.name.slice(i + 1) };
+  return {
+    kind: f.kind,
+    namespace: f.name.slice(0, i),
+    name: f.name.slice(i + 1),
+  };
 }
 
 /** Local onboarding API: AWS SSO sign-in, EKS discovery, contexts. */
 export const setup = {
   status: (opts: { tools?: boolean } = {}, signal?: AbortSignal) =>
-    get<SetupStatus>("/setup/aws/status", { tools: opts.tools === false ? 0 : undefined }, signal),
+    get<SetupStatus>(
+      "/setup/aws/status",
+      { tools: opts.tools === false ? 0 : undefined },
+      signal,
+    ),
   login: (sso: SSOConfig) => post<LoginJob>("/setup/aws/login", sso),
   cancelLogin: () => post<{ ok: boolean }>("/setup/aws/login/cancel"),
   logout: () => post<{ ok: boolean }>("/setup/aws/logout"),
-  pasteSTS: (credentials: string, name: string) => post<Account>("/setup/aws/sts", { credentials, name }),
-  forgetSTS: (accountId: string) => post<{ ok: boolean }>("/setup/aws/sts/forget", { accountId }),
+  pasteSTS: (credentials: string, name: string) =>
+    post<Account>("/setup/aws/sts", { credentials, name }),
+  forgetSTS: (accountId: string) =>
+    post<{ ok: boolean }>("/setup/aws/sts/forget", { accountId }),
   accounts: (refresh = false, signal?: AbortSignal) =>
-    get<{ accounts: Account[] | null; regions: string[] | null }>("/setup/aws/accounts", { refresh: refresh ? 1 : undefined }, signal),
-  saveAccounts: (accounts: { id: string; role: string; skip: boolean }[], regions: string[]) =>
-    post<{ accounts: Account[] | null; regions: string[] | null }>("/setup/aws/accounts", { accounts, regions }),
+    get<{ accounts: Account[] | null; regions: string[] | null }>(
+      "/setup/aws/accounts",
+      { refresh: refresh ? 1 : undefined },
+      signal,
+    ),
+  saveAccounts: (
+    accounts: { id: string; role: string; skip: boolean }[],
+    regions: string[],
+  ) =>
+    post<{ accounts: Account[] | null; regions: string[] | null }>(
+      "/setup/aws/accounts",
+      { accounts, regions },
+    ),
   discover: () => post<{ started: boolean }>("/setup/aws/discover"),
   cancelDiscover: () => post<{ ok: boolean }>("/setup/aws/discover/cancel"),
-  inventory: (signal?: AbortSignal) => get<Inventory>("/setup/aws/inventory", {}, signal),
-  configure: (clusters: Selection[]) => post<{ configured: Configured[]; kubeconfig: string }>("/setup/aws/configure", { clusters }),
-  clusters: (signal?: AbortSignal) => get<ClusterList>("/setup/aws/clusters", {}, signal),
-  checkClusters: (ids: string[] = []) => post<{ ok: boolean }>("/setup/aws/clusters/check", { ids }),
-  addCluster: (c: { id?: string; accountId?: string; region?: string; name?: string }) =>
-    post<{ ok: boolean }>("/setup/aws/clusters/add", c),
+  inventory: (signal?: AbortSignal) =>
+    get<Inventory>("/setup/aws/inventory", {}, signal),
+  configure: (clusters: Selection[]) =>
+    post<{ configured: Configured[]; kubeconfig: string }>(
+      "/setup/aws/configure",
+      { clusters },
+    ),
+  clusters: (signal?: AbortSignal) =>
+    get<ClusterList>("/setup/aws/clusters", {}, signal),
+  checkClusters: (ids: string[] = []) =>
+    post<{ ok: boolean }>("/setup/aws/clusters/check", { ids }),
+  addCluster: (c: {
+    id?: string;
+    accountId?: string;
+    region?: string;
+    name?: string;
+  }) => post<{ ok: boolean }>("/setup/aws/clusters/add", c),
   saveCluster: (c: { id: string; access: string; bastion?: string }) =>
     post<{ ok: boolean }>("/setup/aws/clusters/save", c),
-  removeCluster: (id: string) => post<{ ok: boolean }>("/setup/aws/clusters/remove", { id }),
-  contexts: (signal?: AbortSignal) => get<{ contexts: ContextInfo[]; active: string }>("/setup/contexts", {}, signal),
-  connect: (context: string) => post<{ context: string }>("/setup/connect", { context }),
+  removeCluster: (id: string) =>
+    post<{ ok: boolean }>("/setup/aws/clusters/remove", { id }),
+  contexts: (signal?: AbortSignal) =>
+    get<{ contexts: ContextInfo[]; active: string }>(
+      "/setup/contexts",
+      {},
+      signal,
+    ),
+  connect: (context: string) =>
+    post<{ context: string }>("/setup/connect", { context }),
 };
 
 /**
- * Warms the views a user is likely to open next, so they render at once.
- * The engine answers these from its informer cache, so this is cheap.
+ * Loads every page's data in the background once a cluster is connected, so
+ * the first visit to Overview, Nodes, Pods, Deployments, Events, Root cause,
+ * Networking, Security and Clusters is instant. All of it is read-only.
  */
 export function prefetchViews(namespace?: string) {
   const ignore = () => {};
-  api.health().catch(ignore);
-  api.nodes().catch(ignore);
-  api.pods(namespace).catch(ignore);
-  api.deployments(namespace).catch(ignore);
+  // The cheap, informer-backed views first, then the heavier assessment.
+  const quick = [
+    warm("/health"),
+    warm("/nodes"),
+    warm("/pods", { namespace }),
+    warm("/deployments", { namespace }),
+    warm("/events", { namespace, type: "Warning", limit: 500 }),
+  ];
+  for (const p of quick) p.catch(ignore);
+  Promise.allSettled(quick).then(() => {
+    warm("/assess").catch(ignore); // Networking, Security and the Overview card
+    warm("/clusters").catch(ignore);
+  });
 }
