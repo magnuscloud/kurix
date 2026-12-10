@@ -4,22 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/magnuscloud/kurix/internal/assess"
 	"github.com/magnuscloud/kurix/internal/fleet"
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/kube"
 	"github.com/magnuscloud/kurix/internal/onboard"
 )
-
-// Assess runs the networking, security and configuration assessment on
-// the current cluster (read-only).
-func (m *Manager) Assess(ctx context.Context, o assess.Options) (*assess.Report, error) {
-	in, err := m.Current()
-	if err != nil {
-		return nil, err
-	}
-	return assess.Run(ctx, in, o)
-}
 
 // fleetStale is how old the active cluster's summary may get before a
 // plain (non-scan) request refreshes it.

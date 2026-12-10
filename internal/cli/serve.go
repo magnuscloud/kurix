@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -93,6 +94,7 @@ func newServeCommand(g *globalOptions) *cobra.Command {
 					}
 				}()
 				engine = mgr
+				opts = append(opts, api.WithSnapshots(api.NewSnapshots(filepath.Join(paths.Home, "cache"))))
 				// The setup API (AWS sign-in, discovery, writing kubeconfig)
 				// is only for a browser on this machine.
 				if isLoopback(addr) {

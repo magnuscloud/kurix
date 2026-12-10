@@ -172,6 +172,9 @@ func (m *Manager) warmOne(ctx context.Context, name string) error {
 		m.conns[name] = cn
 	}
 	m.mu.Unlock()
+	// Start the WATCH-fed caches now, so the cluster's lists are already in
+	// memory when it is picked.
+	m.startInformers(cn)
 	m.keepAliveOnce.Do(func() { go m.keepAlive() })
 	return nil
 }

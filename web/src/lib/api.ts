@@ -88,6 +88,56 @@ export function clearShared() {
 const WARM_MS = 90_000;
 const warmed = new Map<string, { at: number; promise: Promise<unknown> }>();
 
+// Saved data. When the server answers a list view from its disk snapshot (it
+// does so right after a restart, or while a cluster is still connecting), the
+// answer carries X-Kurix-Cached-At. Pages show it at once, a banner says how
+// old it is, and the pages are asked to refresh until live data arrives.
+let cachedAt: string | undefined;
+let refreshTimer: number | undefined;
+const cachedListeners = new Set<() => void>();
+
+export function subscribeCached(fn: () => void): () => void {
+  cachedListeners.add(fn);
+  return () => {
+    cachedListeners.delete(fn);
+  };
+}
+
+/** When the saved data on screen was taken, while any is shown. */
+export function getCachedAt(): string | undefined {
+  return cachedAt;
+}
+
+function setCachedAt(v: string | undefined) {
+  if (cachedAt === v) return;
+  cachedAt = v;
+  cachedListeners.forEach((f) => f());
+}
+
+function noteResponse(r: Response): Response {
+  const ts = r.headers.get("X-Kurix-Cached-At");
+  if (ts) {
+    if (!cachedAt || ts < cachedAt) setCachedAt(ts);
+    if (refreshTimer === undefined) {
+      refreshTimer = window.setTimeout(function again() {
+        refreshTimer = undefined;
+        if (!cachedAt) return;
+        recent.clear();
+        warmed.clear();
+        window.dispatchEvent(new Event("kurix:refresh"));
+        refreshTimer = window.setTimeout(again, 4_000);
+      }, 2_500);
+    }
+  } else if (
+    cachedAt &&
+    r.ok &&
+    /\/(health|nodes|pods|deployments|events|assess)/.test(r.url)
+  ) {
+    setCachedAt(undefined);
+  }
+  return r;
+}
+
 function warm(
   path: string,
   params: Record<string, string | number | undefined> = {},
@@ -96,7 +146,7 @@ function warm(
   const hit = warmed.get(url);
   if (hit && Date.now() - hit.at < WARM_MS) return hit.promise;
   const promise = fetch(url, { headers: { Accept: "application/json" } }).then(
-    (r) => parse<unknown>(r),
+    (r) => parse<unknown>(noteResponse(r)),
   );
   warmed.set(url, { at: Date.now(), promise });
   promise.catch(() => {
@@ -134,7 +184,7 @@ function get<T>(
   } else {
     // Not tied to one caller's signal: others may share this response.
     promise = fetch(url, { headers: { Accept: "application/json" } }).then(
-      (r) => parse<T>(r),
+      (r) => parse<T>(noteResponse(r)),
     );
     recent.set(url, { at: Date.now(), promise });
     promise.catch(() => {

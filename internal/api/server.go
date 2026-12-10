@@ -42,6 +42,7 @@ type Server struct {
 	live    *live.Hub          // nil when live updates are off
 	setup   http.Handler       // local onboarding API; nil when not offered
 	explain *explain.Explainer // nil: "Explain this" is hidden
+	snaps   *Snapshots         // nil: nothing is saved to disk
 }
 
 // Diagnoser is the root-cause engine. The cluster connection manager and
@@ -103,17 +104,17 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok"))
 	})
 	mux.HandleFunc("GET /api/v1/info", s.info)
-	mux.HandleFunc("GET /api/v1/health", s.health)
-	mux.HandleFunc("GET /api/v1/nodes", s.nodes)
-	mux.HandleFunc("GET /api/v1/pods", s.pods)
-	mux.HandleFunc("GET /api/v1/deployments", s.deployments)
-	mux.HandleFunc("GET /api/v1/events", s.events)
-	mux.HandleFunc("GET /api/v1/namespaces", s.namespaces)
+	mux.HandleFunc("GET /api/v1/health", s.snap(s.health))
+	mux.HandleFunc("GET /api/v1/nodes", s.snap(s.nodes))
+	mux.HandleFunc("GET /api/v1/pods", s.snap(s.pods))
+	mux.HandleFunc("GET /api/v1/deployments", s.snap(s.deployments))
+	mux.HandleFunc("GET /api/v1/events", s.snap(s.events))
+	mux.HandleFunc("GET /api/v1/namespaces", s.snap(s.namespaces))
 	mux.HandleFunc("GET /api/v1/namespaces/{name}", s.namespace)
 	mux.HandleFunc("GET /api/v1/watch", s.watch)
 	mux.HandleFunc("GET /api/v1/rca", s.rca)
 	mux.HandleFunc("GET /api/v1/report", s.report)
-	mux.HandleFunc("GET /api/v1/assess", s.assess)
+	mux.HandleFunc("GET /api/v1/assess", s.snap(s.assess))
 	mux.HandleFunc("GET /api/v1/clusters", s.clusters)
 	if s.explain.Enabled() {
 		mux.HandleFunc("GET /api/v1/explain", s.explainRCA)

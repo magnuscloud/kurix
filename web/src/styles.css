@@ -268,3 +268,16 @@ details.checks[open] > summary h2::before { content: "▾ "; }
 .sev-medium { color: var(--warning); font-weight: 600; }
 td.mono { white-space: nowrap; }
 .chip { background: var(--unknown-bg); border-radius: 4px; padding: 1px 6px; margin-right: 4px; font-size: 12px; }
+
+.saved-banner {
+  margin: 0 0 12px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #fff7e0;
+  border: 1px solid #f0d27a;
+  color: #6b5200;
+  font-size: 0.9rem;
+}
+@media (prefers-color-scheme: dark) {
+  .saved-banner { background: #3a3000; border-color: #6b5200; color: #f5e3a0; }
+}

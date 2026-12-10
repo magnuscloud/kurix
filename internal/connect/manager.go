@@ -33,6 +33,7 @@ type Manager struct {
 	checkMap map[string]ClusterCheck
 
 	keepAliveOnce sync.Once
+	assessC       assessCache
 
 	opts  kube.Options
 	paths onboard.Paths
@@ -247,6 +248,9 @@ func (m *Manager) activate(c *conn) {
 	m.mu.Unlock()
 	if changed && m.live != nil {
 		m.live.Notify(live.AllKinds...)
+	}
+	if changed {
+		m.prewarmAssess()
 	}
 }
 
@@ -522,4 +526,26 @@ func (m *Manager) Reset(name string) {
 	if c != nil {
 		m.drop(c)
 	}
+}
+
+// CacheContext names the cluster whose saved data the pages may show: the
+// active one, the one being connected, or the kubeconfig's current context
+// (so saved data is ready while the connection is still opening).
+func (m *Manager) CacheContext() string {
+	m.mu.RLock()
+	active, connecting := "", m.connecting
+	if m.active != nil {
+		active = m.active.name
+	}
+	m.mu.RUnlock()
+	if active != "" {
+		return active
+	}
+	if connecting != "" {
+		return connecting
+	}
+	if _, current, err := kube.Contexts(m.opts); err == nil {
+		return current
+	}
+	return ""
 }

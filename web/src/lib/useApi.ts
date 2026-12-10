@@ -30,7 +30,9 @@ export function useApi<T>(
   const key = `${gen}|${fn.toString()}|${JSON.stringify(deps)}`;
   const [data, setData] = useState<T | undefined>(() => viewCacheGet<T>(key));
   const [error, setError] = useState<string>();
-  const [loading, setLoading] = useState(() => viewCacheGet<T>(key) === undefined);
+  const [loading, setLoading] = useState(
+    () => viewCacheGet<T>(key) === undefined,
+  );
   const keyRef = useRef(key);
   const [refreshedAt, setRefreshedAt] = useState<Date>();
   const [tick, setTick] = useState(0);
@@ -70,7 +72,14 @@ export function useApi<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick, liveTick, gen]);
 
-  const every = connected && liveKinds?.length ? Math.max(intervalMs, 120_000) : intervalMs;
+  // Asked to refresh while saved data is on screen, until live data arrives.
+  useEffect(() => {
+    window.addEventListener("kurix:refresh", reload);
+    return () => window.removeEventListener("kurix:refresh", reload);
+  }, [reload]);
+
+  const every =
+    connected && liveKinds?.length ? Math.max(intervalMs, 120_000) : intervalMs;
   useEffect(() => {
     if (!every) return;
     const id = window.setInterval(reload, every);

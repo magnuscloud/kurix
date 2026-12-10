@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { useEffect } from "react";
-import { api, prefetchViews } from "../lib/api";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { api, getCachedAt, prefetchViews, subscribeCached } from "../lib/api";
 import { LiveProvider, useLive } from "../lib/live";
 import { useApi } from "../lib/useApi";
 import { ContextSwitcher } from "./ContextSwitcher";
@@ -100,6 +100,25 @@ export function Layout() {
     return () => window.clearTimeout(id);
   }, [ready, context, ns]);
 
+  // Before the cluster connects, saved data from the last run can fill the
+  // pages (the server serves it from disk).
+  const [hasSaved, setHasSaved] = useState(false);
+  useEffect(() => {
+    if (connected) return;
+    let alive = true;
+    const probe = () =>
+      api
+        .health()
+        .then(() => alive && setHasSaved(!!getCachedAt()))
+        .catch(() => alive && setHasSaved(false));
+    probe();
+    const id = window.setInterval(probe, 2000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [connected]);
+
   return (
     <LiveProvider enabled={liveEnabled}>
       <div className="shell">
@@ -156,7 +175,8 @@ export function Layout() {
               </strong>
             </div>
           )}
-          {connected || onSetup ? (
+          <SavedDataBanner />
+          {connected || onSetup || hasSaved ? (
             <Outlet />
           ) : connecting ? (
             <section className="page">
@@ -216,5 +236,28 @@ function LiveIndicator() {
     >
       <span className="live-dot" /> Polling
     </span>
+  );
+}
+
+function ago(iso: string): string {
+  const s = Math.max(
+    0,
+    Math.round((Date.now() - new Date(iso).getTime()) / 1000),
+  );
+  if (s < 90) return `${s} s ago`;
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+/** Says when the saved data on screen was taken, while live data loads. */
+function SavedDataBanner() {
+  const at = useSyncExternalStore(subscribeCached, getCachedAt);
+  if (!at) return null;
+  return (
+    <div className="saved-banner" role="status">
+      <span className="spinner" aria-hidden /> Showing data saved {ago(at)}.
+      Refreshing from the cluster…
+    </div>
   );
 }
