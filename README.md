@@ -8,6 +8,31 @@ It is built for DevOps, SRE and platform engineering teams who today troubleshoo
 
 > **Status: Phase 3.** Read-only cluster health with live views, AWS SSO/EKS onboarding, evidence-based root-cause analysis, networking/security/configuration assessments, a multi-cluster view, and Markdown/PDF reports. Kurix does not modify your cluster.
 
+## Prerequisites
+
+Check these before the first `node kurix.cjs ui`. Commands are for Windows PowerShell (open a **new** window after installing so PATH refreshes).
+
+- [ ] **Git**: to clone and update. `winget install --id Git.Git -e`
+- [ ] **Node.js 18+**: runs the `kurix.cjs` launcher. `winget install --id OpenJS.NodeJS.LTS -e`
+- [ ] **Go 1.24+** (go.mod needs 1.24.7): the launcher builds the engine on first run and after a `git pull` that changed code. `winget install --id GoLang.Go -e`
+- [ ] **AWS CLI v2** *(EKS only)*: EKS tokens and SSM tunnels. `winget install --id Amazon.AWSCLI -e`
+- [ ] **Session Manager plugin** *(private EKS clusters only)*: `winget install --id Amazon.SessionManagerPlugin -e`
+- [ ] **AWS access** *(EKS only)*: an AWS SSO (IAM Identity Center) start URL, or a pasted STS session. A read-only role is enough (`ReadOnlyAccess` or `ViewOnlyAccess` + EKS read). For private clusters the role also needs `ssm:StartSession` on the bastion and `ssm:TerminateSession` on its own sessions.
+- [ ] **Cluster RBAC**: the identity Kurix uses (EKS access entry, `aws-auth` mapping, or your kubeconfig user) needs read-only access: `get`, `list`, `watch`, plus `get` on `pods/log`. Kurix never writes.
+- [ ] **Azure CLI** *(optional, AKS)*: only to create the kubeconfig and credentials for AKS. `winget install --id Microsoft.AzureCLI -e`, then `az aks get-credentials -g <rg> -n <cluster>`
+- [ ] **metrics-server** *(optional, in the cluster)*: enables the CPU and memory usage views. Without it those views are empty and everything else works.
+- [ ] **kubectl** *(optional)*: not used by Kurix. Handy for running the suggested fixes yourself. `winget install --id Kubernetes.kubectl -e`
+- [ ] **A kubeconfig** *(only if you skip Connect AWS)*: Kurix uses your current context. No cluster? Run `node kurix.cjs ui --demo`.
+
+Verify:
+
+```powershell
+git --version; node --version; go version
+aws --version; session-manager-plugin --version   # EKS only
+```
+
+---
+
 ## Quick start
 
 ```bash
