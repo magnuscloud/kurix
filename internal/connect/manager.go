@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"log/slog"
 	"sync"
@@ -510,7 +511,15 @@ func (m *Manager) startInformers(cn *conn) {
 	if !m.Informers || cn.stop != nil || cn.clientset == nil {
 		return
 	}
-	f := informers.NewSharedInformerFactory(cn.clientset, 0)
+	// Initial LISTs are answered from the API server's watch cache
+	// (resourceVersion 0): far cheaper than the consistent read that pages
+	// through etcd, which is what timed out on large event lists. The WATCH
+	// that follows keeps the cache current.
+	f := informers.NewSharedInformerFactoryWithOptions(cn.clientset, 0, informers.WithTweakListOptions(func(o *metav1.ListOptions) {
+		if !o.Watch {
+			o.ResourceVersion = "0"
+		}
+	}))
 	cn.insp.UseInformers(f)
 	if m.live != nil {
 		m.live.Attach(f, func() bool { return m.isActive(cn) })

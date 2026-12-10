@@ -2,6 +2,7 @@ package inspect
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -138,6 +139,13 @@ func (in *Inspector) listEvents(ctx context.Context, ns string, warningOnly bool
 			l, err = in.cache.events.Events(ns).List(labels.Everything())
 		}
 		return derefAll(l), err
+	}
+	if in.cache != nil {
+		// The events informer is still on its first LIST. A second, paged
+		// LIST with a field selector forces a slow scan on the API server
+		// and was the one thing still timing out over the tunnel, so wait
+		// for the informer instead (the page shows saved data meanwhile).
+		return nil, errors.New("events are still loading from the cluster; try again in a moment")
 	}
 	opts := metav1.ListOptions{}
 	if warningOnly {
