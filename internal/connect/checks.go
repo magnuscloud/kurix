@@ -2,6 +2,8 @@ package connect
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/kube"
@@ -70,7 +72,7 @@ func (m *Manager) CheckClusters(contexts []string) {
 				err := m.warmOne(ctx, name)
 				res := ClusterCheck{Context: name, State: "ok", CheckedAt: time.Now().UTC(), TookMS: time.Since(start).Milliseconds()}
 				if err != nil {
-					res.State, res.Message = "failed", explainConnect(err)
+					res.State, res.Message = "failed", m.explainFor(name, err).Error()
 				}
 				m.setCheck(res)
 			}(name)
@@ -212,4 +214,20 @@ func (m *Manager) keepAlive() {
 			cancel()
 		}
 	}
+}
+
+// explainFor adds to a failure what to try next. A cluster set to Direct
+// that cannot be reached over the network is told to use the SSM tunnel.
+func (m *Manager) explainFor(name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	st, serr := onboard.LoadState(m.paths)
+	if serr == nil {
+		if c := st.ClusterByContext(name); c != nil && c.Access == onboard.AccessDirect &&
+			contains(err.Error(), "no answer", "i/o timeout", "timeout", "no such host", "connection refused", "unreachable", "dial tcp", "deadline exceeded", "EOF") {
+			return fmt.Errorf("%s cannot be reached directly from this machine. Its API endpoint may be private. Open Configure on this cluster and choose \"SSM tunnel\" with a bastion host, then Save. (%v)", c.Name, err)
+		}
+	}
+	return errors.New(explainConnect(err))
 }

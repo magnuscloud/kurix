@@ -1446,6 +1446,10 @@ function SavedRow({
 }) {
   const st = statusOf(c, signedIn);
   const [editing, setEditing] = useState(false);
+  const [wanted, setWanted] = useState<Access>(c.access);
+  useEffect(() => {
+    if (!editing) setWanted(c.access);
+  }, [editing, c.access]);
   return (
     <>
       <tr>
@@ -1619,10 +1623,18 @@ const OTHER = "__other__";
  * picked from the candidates found for the cluster or typed as an instance
  * ID. Nothing is applied until Save.
  */
-function ClusterConfig({ c, onDone }: { c: SavedCluster; onDone: () => void }) {
+function ClusterConfig({
+  c,
+  initialAccess,
+  onDone,
+}: {
+  c: SavedCluster;
+  initialAccess: Access;
+  onDone: () => void;
+}) {
   const candidates = c.bastions ?? [];
   const known = candidates.some((b) => b.id === c.bastion);
-  const [access, setAccess] = useState<Access>(c.access);
+  const [access, setAccess] = useState<Access>(initialAccess);
   const [pick, setPick] = useState(
     c.bastion ? (known ? c.bastion : OTHER) : (candidates[0]?.id ?? OTHER),
   );

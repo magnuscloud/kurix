@@ -215,6 +215,7 @@ func (m *Manager) Use(ctx context.Context, name string) error {
 	}
 	if err != nil {
 		tunnel.Stop()
+		err = m.explainFor(name, err)
 		m.noteFailure(err)
 		return err
 	}
