@@ -70,9 +70,12 @@ $sh   = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 $sh.TargetPath       = "cmd.exe"
 $sh.Arguments        = '/k node kurix.cjs ui'
 $sh.WorkingDirectory = $repo
+$sh.IconLocation     = "$repo\docs\brand\kurix.ico,0"
 $sh.Description      = "Kurix - Intelligent Kubernetes Operations"
 $sh.Save()
 ```
+
+The icon is `docs/brand/kurix.ico` in the repo, so keep the repo where it is (move it and you re-run the snippet). If the icon still looks blank, press F5 on the Desktop or run `ie4uinit.exe -show` to refresh the icon cache. Re-running the snippet safely overwrites the old shortcut.
 
 Double-click it: a terminal window opens, Kurix starts and the browser opens at http://127.0.0.1:9100. Close the terminal window to stop Kurix. The first launch after an update takes longer while the engine is rebuilt.
 
