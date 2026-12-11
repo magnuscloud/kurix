@@ -3,6 +3,7 @@ package finops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -314,3 +315,52 @@ func (pb *PriceBook) azureLive(ctx context.Context, region, typ string) (Price, 
 }
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
+
+// ---- AWS Price List and Spot price history ------------------------------------
+
+// AWSPriceSource reads live AWS prices (read-only). Kurix's onboarding
+// package implements it with the person's existing AWS sign-in.
+type AWSPriceSource interface {
+	OnDemandHourly(ctx context.Context, region, instanceType string) (float64, error)
+	SpotHourly(ctx context.Context, region, instanceType string) (float64, error)
+}
+
+// LiveAWS returns the live On-Demand price of an instance type, and its
+// Spot price when wantSpot. Answers are kept for a day on disk, so a cluster
+// costs one request per instance type per day, not one per page view.
+func (pb *PriceBook) LiveAWS(ctx context.Context, src AWSPriceSource, region, typ string, wantSpot bool) (Price, error) {
+	if !azureSafe.MatchString(strings.ReplaceAll(strings.ReplaceAll(region, "-", "_"), ".", "_")) || !azureSafe.MatchString(strings.ReplaceAll(typ, ".", "_")) {
+		return Price{}, errors.New("unexpected region or instance type name")
+	}
+	get := func(key string, fetch func() (float64, error)) (float64, time.Time, error) {
+		pb.mu.Lock()
+		pb.load()
+		if c, ok := pb.cache[key]; ok && time.Since(c.At) < priceTTL {
+			pb.mu.Unlock()
+			return c.List, c.At, nil
+		}
+		pb.mu.Unlock()
+		v, err := fetch()
+		if err != nil {
+			return 0, time.Time{}, err
+		}
+		now := time.Now()
+		pb.mu.Lock()
+		pb.cache[key] = cachedPrice{List: v, At: now}
+		pb.save()
+		pb.mu.Unlock()
+		return v, now, nil
+	}
+	list, at, err := get("aws|"+region+"|"+typ, func() (float64, error) { return src.OnDemandHourly(ctx, region, typ) })
+	if err != nil {
+		return Price{}, err
+	}
+	p := Price{List: list, Source: "AWS Price List API, On-Demand (live, " + at.Format("2 Jan 15:04") + ")"}
+	if wantSpot {
+		// A missing Spot quote is not an error: the estimate is used.
+		if v, _, err := get("awsspot|"+region+"|"+typ, func() (float64, error) { return src.SpotHourly(ctx, region, typ) }); err == nil {
+			p.Spot = v
+		}
+	}
+	return p, nil
+}

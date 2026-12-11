@@ -9,6 +9,7 @@ import (
 	"github.com/magnuscloud/kurix/internal/demo"
 	"github.com/magnuscloud/kurix/internal/finops"
 	"github.com/magnuscloud/kurix/internal/inspect"
+	"github.com/magnuscloud/kurix/internal/onboard"
 )
 
 // finopsOptions are the pricing settings and price book for in's cluster.
@@ -16,7 +17,15 @@ func finopsOptions(in *inspect.Inspector) finops.Options {
 	if in.ContextName() == demo.ContextName {
 		return finops.Options{Prices: demo.Prices()}
 	}
-	return finops.Options{Settings: finops.DefaultConfig().Get(in.ContextName()), Prices: finops.DefaultPriceBook()}
+	o := finops.Options{Settings: finops.DefaultConfig().Get(in.ContextName()), Prices: finops.DefaultPriceBook()}
+	if paths, err := onboard.DefaultPaths(); err == nil {
+		if api, err := onboard.PriceAPIForContext(paths, in.ContextName()); err == nil {
+			o.AWS = api
+		} else {
+			o.AWSNote = "Live AWS prices need a cluster added with Connect AWS (" + err.Error() + ")."
+		}
+	}
+	return o
 }
 
 func newFinOpsCommand(g *globalOptions) *cobra.Command {

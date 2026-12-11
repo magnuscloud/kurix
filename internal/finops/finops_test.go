@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,4 +167,64 @@ func TestSettingsConfig(t *testing.T) {
 		t.Fatalf("settings not normalised: %+v", got)
 	}
 	_ = time.Now
+}
+
+type fakeAWS struct {
+	od, spot float64
+	err      error
+	calls    int
+}
+
+func (f *fakeAWS) OnDemandHourly(context.Context, string, string) (float64, error) {
+	f.calls++
+	return f.od, f.err
+}
+func (f *fakeAWS) SpotHourly(context.Context, string, string) (float64, error) {
+	f.calls++
+	return f.spot, f.err
+}
+
+func TestLiveAWSPricesAndCache(t *testing.T) {
+	src := &fakeAWS{od: 0.5, spot: 0.1}
+	pb := &finops.PriceBook{Offline: true, CachePath: t.TempDir() + "/prices.json"}
+	r := run(t, finops.Options{AWS: src, Prices: pb})
+	for _, n := range r.Nodes {
+		if n.Spot && !near(n.HourlyPrice, 0.1) {
+			t.Fatalf("spot node should use the live Spot price: %+v", n)
+		}
+		if !n.Spot && !near(n.ListHourly, 0.5) {
+			t.Fatalf("on-demand node should use the live price: %+v", n)
+		}
+	}
+	first := src.calls
+	if first == 0 || first > 3 {
+		t.Fatalf("one request per instance type expected, got %d", first)
+	}
+	// Second run: answered from the day cache, no new AWS calls.
+	run(t, finops.Options{AWS: src, Prices: pb})
+	if src.calls != first {
+		t.Fatalf("cache missed: %d calls then %d", first, src.calls)
+	}
+}
+
+func TestLiveAWSFallsBack(t *testing.T) {
+	src := &fakeAWS{err: errors.New("AccessDenied: no pricing:GetProducts")}
+	r := run(t, finops.Options{AWS: src, Prices: &finops.PriceBook{Offline: true}})
+	if src.calls != 1 {
+		t.Fatalf("should stop asking after the first failure, calls = %d", src.calls)
+	}
+	var noted bool
+	for _, n := range r.Notes {
+		if strings.Contains(n, "Live AWS prices were not available") && strings.Contains(n, "pricing:GetProducts") {
+			noted = true
+		}
+	}
+	if !noted {
+		t.Fatalf("fallback not explained: %v", r.Notes)
+	}
+	for _, n := range r.Nodes {
+		if !n.Spot && !near(n.ListHourly, 0.192) {
+			t.Fatalf("built-in price expected: %+v", n)
+		}
+	}
 }

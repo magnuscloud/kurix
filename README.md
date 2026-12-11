@@ -135,6 +135,8 @@ Your own `~/.aws/config` and `~/.kube/config` are never read for AWS or changed,
 
 AWS permissions used by the chosen role (all covered by `ReadOnlyAccess` or `ViewOnlyAccess` + EKS read): `ec2:DescribeRegions`, `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListAccessEntries`, `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`; to connect, `ssm:StartSession` on the bastion (and `ssm:TerminateSession` on your own sessions, so tunnels Kurix closes do not stay Active), and a Kubernetes RBAC mapping (EKS access entry or `aws-auth`) for the role.
 
+**FinOps live prices** (optional, both read-only and covered by `ReadOnlyAccess`): `pricing:GetProducts` (the AWS Price List, always called in us-east-1) for On-Demand prices and `ec2:DescribeSpotPriceHistory` for Spot nodes. Kurix asks once per instance type and region and keeps the answer for 24 hours in `$KURIX_HOME/finops-prices.json`, so it adds a handful of calls a day, not one per page view. If the role may not call them, or the cluster was not added with Connect AWS, Kurix uses its built-in us-east-1 price table (with a regional factor) and says so on the Pricing page. Azure prices come from the public Azure Retail Prices API and need no sign-in.
+
 ---
 
 ## Vision

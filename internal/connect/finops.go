@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/magnuscloud/kurix/internal/finops"
+	"github.com/magnuscloud/kurix/internal/onboard"
 )
 
 // FinOps results are heavy (every pod and node, a day of Prometheus data)
@@ -42,7 +43,15 @@ func (m *Manager) FinOps(ctx context.Context) (*finops.Report, error) {
 	sb, _ := json.Marshal(set)
 	return m.finopsC.get(ctx, in.ContextName()+"|"+string(sb), finopsRefreshAfter, finopsMaxAge,
 		func(ctx context.Context) (*finops.Report, error) {
-			return finops.Run(ctx, in, finops.Options{Settings: set, Prices: m.fo.prices})
+			o := finops.Options{Settings: set, Prices: m.fo.prices}
+			// Live AWS prices use the AWS sign-in Kurix already has for this
+			// cluster; without one the built-in table is used.
+			if api, err := onboard.PriceAPIForContext(m.paths, in.ContextName()); err == nil {
+				o.AWS = api
+			} else {
+				o.AWSNote = "Live AWS prices need a cluster added with Connect AWS (" + err.Error() + ")."
+			}
+			return finops.Run(ctx, in, o)
 		})
 }
 

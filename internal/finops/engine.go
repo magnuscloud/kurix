@@ -24,6 +24,10 @@ type Options struct {
 	Prices   *PriceBook
 	// Usage overrides where usage comes from (tests).
 	Usage UsageSource
+	// AWS reads live AWS prices; nil uses the built-in table. AWSNote says
+	// why it is nil (no sign-in for this cluster) so the page can tell.
+	AWS     AWSPriceSource
+	AWSNote string
 }
 
 const gib = 1 << 30
@@ -338,9 +342,21 @@ func (r *run) priceNodes(ctx context.Context, nodes []corev1.Node) {
 		}
 	}
 	disc := r.o.Settings.DiscountPercent / 100
-	type pk struct{ region, typ string }
+	type pk struct {
+		region, typ string
+		spot        bool
+	}
 	cache := map[pk]Price{}
 	sources := map[string]bool{}
+	var liveErr error
+	defer func() {
+		switch {
+		case liveErr != nil:
+			r.notes = append(r.notes, "Live AWS prices were not available ("+truncate(liveErr.Error(), 140)+"), so the built-in price table was used for the rest. It needs pricing:GetProducts and ec2:DescribeSpotPriceHistory.")
+		case prov == "aws" && r.o.AWS == nil && r.o.AWSNote != "":
+			r.notes = append(r.notes, r.o.AWSNote+" AWS prices come from the built-in table.")
+		}
+	}()
 
 	for i := range nodes {
 		n := &nodes[i]
@@ -393,11 +409,23 @@ func (r *run) priceNodes(ctx context.Context, nodes []corev1.Node) {
 		var p Price
 		if ov, ok := r.o.Settings.PriceOverrides[nr.InstanceType]; ok && ov > 0 {
 			p = Price{List: ov, Source: "your price override for " + nr.InstanceType}
-		} else if cp, ok := cache[pk{reg, nr.InstanceType}]; ok {
+		} else if cp, ok := cache[pk{reg, nr.InstanceType, nr.Spot}]; ok {
 			p = cp
 		} else {
-			p = r.o.Prices.Lookup(ctx, prov, reg, nr.InstanceType, capCPU, capMem)
-			cache[pk{reg, nr.InstanceType}] = p
+			if prov == "aws" && r.o.AWS != nil && liveErr == nil && nr.InstanceType != "" && reg != "" {
+				lc, cancel := context.WithTimeout(ctx, 20*time.Second)
+				lp, err := r.o.Prices.LiveAWS(lc, r.o.AWS, reg, nr.InstanceType, nr.Spot)
+				cancel()
+				if err == nil {
+					p = lp
+				} else {
+					liveErr = err
+				}
+			}
+			if p.List == 0 {
+				p = r.o.Prices.Lookup(ctx, prov, reg, nr.InstanceType, capCPU, capMem)
+			}
+			cache[pk{reg, nr.InstanceType, nr.Spot}] = p
 		}
 		nr.ListHourly, nr.PriceSource, nr.Estimated = p.List, p.Source, p.Guessed
 		hour := p.List * (1 - disc)
