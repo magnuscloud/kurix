@@ -556,6 +556,9 @@ export function prefetchViews(namespace?: string) {
   Promise.allSettled(quick).then(() => {
     warm("/assess").catch(ignore); // Networking, Security and the Overview card
     warm("/clusters").catch(ignore);
+    // Cost data is the heaviest view; asking early means the FinOps pages
+    // open from the server's cache.
+    warm("/finops").catch(ignore);
   });
 }
 

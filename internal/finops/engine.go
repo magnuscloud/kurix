@@ -98,6 +98,7 @@ type run struct {
 	cpuCore, memGiB float64 // blended $/month
 	usage           *Usage
 	notes           []string
+	notesMu         sync.Mutex
 }
 
 // Run estimates the cost of the cluster behind in and finds ways to lower
@@ -226,9 +227,13 @@ func Run(ctx context.Context, in *inspect.Inspector, o Options) (*Report, error)
 		nss = append(nss, ns)
 	}
 	sort.Strings(nss)
-	r.fetchUsage(ctx, nss)
-
+	// Usage (Prometheus) and live prices are network calls that do not
+	// depend on each other, so they run side by side.
+	var pwg sync.WaitGroup
+	pwg.Add(1)
+	go func() { defer pwg.Done(); r.fetchUsage(ctx, nss) }()
 	r.priceNodes(ctx, nl.Items)
+	pwg.Wait()
 	r.indexPods(pl.Items, rss, jobs, deps, sts, dss)
 	r.allocate()
 	r.loadPools(ctx)
@@ -243,17 +248,40 @@ func Run(ctx context.Context, in *inspect.Inspector, o Options) (*Report, error)
 // LoadBalancerAlias keeps the report's field type in one place.
 type LoadBalancerAlias = LBCost
 
+func (r *run) note(s string) {
+	r.notesMu.Lock()
+	r.notes = append(r.notes, s)
+	r.notesMu.Unlock()
+}
+
 func (r *run) fetchUsage(ctx context.Context, namespaces []string) {
 	r.rep.Usage = UsageInfo{Source: "none", Confidence: "None"}
 	srcs := []UsageSource{r.o.Usage}
 	if r.o.Usage == nil {
 		srcs = sourceFor(r.in, namespaces)
 	}
+	// Every source is asked at once and the best answer (first in the list)
+	// wins, so a slow or dead Prometheus does not add its timeout to the
+	// metrics-server fallback.
+	type answer struct {
+		u   *Usage
+		err error
+	}
+	answers := make([]answer, len(srcs))
+	var swg sync.WaitGroup
+	for i, s := range srcs {
+		swg.Add(1)
+		go func() {
+			defer swg.Done()
+			c, cancel := context.WithTimeout(ctx, 45*time.Second)
+			defer cancel()
+			answers[i].u, answers[i].err = s.Usage(c)
+		}()
+	}
+	swg.Wait()
 	var reasons []string
-	for _, s := range srcs {
-		c, cancel := context.WithTimeout(ctx, 45*time.Second)
-		u, err := s.Usage(c)
-		cancel()
+	for _, a := range answers {
+		u, err := a.u, a.err
 		if err != nil {
 			reasons = append(reasons, err.Error())
 			continue
@@ -266,7 +294,7 @@ func (r *run) fetchUsage(ctx context.Context, namespaces []string) {
 			r.rep.Usage.Window = "one reading now"
 		}
 		if u.Source == "metrics-server" {
-			r.notes = append(r.notes, "No Prometheus answered, so usage is a single metrics-server reading. Right-sizing and idle detection are limited; connect Prometheus for 24-hour percentiles.")
+			r.note("No Prometheus answered, so usage is a single metrics-server reading. Right-sizing and idle detection are limited; connect Prometheus for 24-hour percentiles.")
 		}
 		return
 	}
@@ -274,7 +302,7 @@ func (r *run) fetchUsage(ctx context.Context, namespaces []string) {
 	if len(reasons) > 0 {
 		r.rep.Usage.Reason += " (" + truncate(reasons[len(reasons)-1], 120) + ")"
 	}
-	r.notes = append(r.notes, "Usage is unknown, so costs are shown by what pods request. Used/idle split, right-sizing and idle detection need Prometheus or metrics-server.")
+	r.note("Usage is unknown, so costs are shown by what pods request. Used/idle split, right-sizing and idle detection need Prometheus or metrics-server.")
 }
 
 func truncate(s string, n int) string {
@@ -316,6 +344,104 @@ func detectProvider(nodes []corev1.Node) string {
 	return "unknown"
 }
 
+type pk struct {
+	region, typ string
+	spot        bool
+}
+
+type liveResult struct {
+	prices map[pk]Price
+	err    error
+}
+
+// liveAWSPrices asks the Price List API for every distinct instance type at
+// once (a few at a time), instead of one after another. The first failure
+// stops the rest and the built-in table covers what is missing.
+func (r *run) liveAWSPrices(ctx context.Context, prov string, nodes []corev1.Node) liveResult {
+	res := liveResult{prices: map[pk]Price{}}
+	if prov != "aws" || r.o.AWS == nil {
+		return res
+	}
+	want := map[pk]bool{}
+	for i := range nodes {
+		n := &nodes[i]
+		if _, ok := r.o.Settings.PriceOverrides[label(n, "node.kubernetes.io/instance-type", "beta.kubernetes.io/instance-type")]; ok {
+			continue
+		}
+		typ := label(n, "node.kubernetes.io/instance-type", "beta.kubernetes.io/instance-type")
+		reg := label(n, "topology.kubernetes.io/region", "failure-domain.beta.kubernetes.io/region")
+		if reg == "" {
+			if z := label(n, "topology.kubernetes.io/zone", "failure-domain.beta.kubernetes.io/zone"); len(z) > 1 {
+				reg = z[:len(z)-1]
+			}
+		}
+		if typ == "" || reg == "" {
+			continue
+		}
+		spot := strings.EqualFold(n.Labels["eks.amazonaws.com/capacityType"], "SPOT") ||
+			strings.EqualFold(n.Labels["karpenter.sh/capacity-type"], "spot")
+		want[pk{reg, typ, spot}] = true
+	}
+	keys := make([]pk, 0, len(want))
+	for k := range want {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := keys[i], keys[j]
+		if a.region != b.region {
+			return a.region < b.region
+		}
+		if a.typ != b.typ {
+			return a.typ < b.typ
+		}
+		return !a.spot && b.spot
+	})
+	// The first lookup goes alone: if the credentials or permissions are
+	// wrong, one call fails instead of several at once.
+	if len(keys) > 0 {
+		lc, cancel := context.WithTimeout(ctx, 20*time.Second)
+		lp, err := r.o.Prices.LiveAWS(lc, r.o.AWS, keys[0].region, keys[0].typ, keys[0].spot)
+		cancel()
+		if err != nil {
+			res.err = err
+			return res
+		}
+		res.prices[keys[0]] = lp
+		keys = keys[1:]
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, k := range keys {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			mu.Lock()
+			failed := res.err != nil
+			mu.Unlock()
+			if failed {
+				return
+			}
+			lc, cancel := context.WithTimeout(ctx, 20*time.Second)
+			lp, err := r.o.Prices.LiveAWS(lc, r.o.AWS, k.region, k.typ, k.spot)
+			cancel()
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				if res.err == nil {
+					res.err = err
+				}
+				return
+			}
+			res.prices[k] = lp
+		}()
+	}
+	wg.Wait()
+	return res
+}
+
 func (r *run) priceNodes(ctx context.Context, nodes []corev1.Node) {
 	prov := detectProvider(nodes)
 	r.rep.Provider = prov
@@ -346,22 +472,22 @@ func (r *run) priceNodes(ctx context.Context, nodes []corev1.Node) {
 		}
 	}
 	disc := r.o.Settings.DiscountPercent / 100
-	type pk struct {
-		region, typ string
-		spot        bool
-	}
 	cache := map[pk]Price{}
 	sources := map[string]bool{}
 	var liveErr error
 	defer func() {
 		switch {
 		case liveErr != nil:
-			r.notes = append(r.notes, "Live AWS prices were not available ("+truncate(liveErr.Error(), 140)+"), so the built-in price table was used for the rest. It needs pricing:GetProducts and ec2:DescribeSpotPriceHistory.")
+			r.note("Live AWS prices were not available (" + truncate(liveErr.Error(), 140) + "), so the built-in price table was used for the rest. It needs pricing:GetProducts and ec2:DescribeSpotPriceHistory.")
 		case prov == "aws" && r.o.AWS == nil && r.o.AWSNote != "":
-			r.notes = append(r.notes, r.o.AWSNote+" AWS prices come from the built-in table.")
+			r.note(r.o.AWSNote + " AWS prices come from the built-in table.")
 		}
 	}()
 
+	live := r.liveAWSPrices(ctx, prov, nodes)
+	if live.err != nil {
+		liveErr = live.err
+	}
 	for i := range nodes {
 		n := &nodes[i]
 		nr := &nodeRec{node: n}
@@ -421,16 +547,9 @@ func (r *run) priceNodes(ctx context.Context, nodes []corev1.Node) {
 		} else if cp, ok := cache[pk{reg, nr.InstanceType, nr.Spot}]; ok {
 			p = cp
 		} else {
-			if prov == "aws" && r.o.AWS != nil && liveErr == nil && nr.InstanceType != "" && reg != "" {
-				lc, cancel := context.WithTimeout(ctx, 20*time.Second)
-				lp, err := r.o.Prices.LiveAWS(lc, r.o.AWS, reg, nr.InstanceType, nr.Spot)
-				cancel()
-				if err == nil {
-					p = lp
-					r.liveOK = true
-				} else {
-					liveErr = err
-				}
+			if lp, ok := live.prices[pk{reg, nr.InstanceType, nr.Spot}]; ok {
+				p = lp
+				r.liveOK = true
 			}
 			if p.List == 0 {
 				p = r.o.Prices.Lookup(ctx, prov, reg, nr.InstanceType, capCPU, capMem)
@@ -465,7 +584,7 @@ func (r *run) priceNodes(ctx context.Context, nodes []corev1.Node) {
 		r.rep.Pricing.Sources = append(r.rep.Pricing.Sources, fmt.Sprintf("Your discount of %.0f%% is taken off On-Demand node prices", r.o.Settings.DiscountPercent))
 	}
 	if r.rep.Region == "" {
-		r.notes = append(r.notes, "The nodes carry no region label, so regional price differences are not applied.")
+		r.note("The nodes carry no region label, so regional price differences are not applied.")
 	}
 }
 
@@ -867,7 +986,7 @@ func (r *run) loadBalancers(svcs []corev1.Service, slices []discoveryv1.Endpoint
 		out = append(out, LBCost{Namespace: s.Namespace, Name: s.Name, Monthly: per, Endpoints: n, Unused: haveSlices && n == 0})
 	}
 	if len(out) > 0 && per == 0 {
-		r.notes = append(r.notes, "Load balancer prices are only known for AWS and Azure; they are shown as $0 here.")
+		r.note("Load balancer prices are only known for AWS and Azure; they are shown as $0 here.")
 	}
 	return out
 }
@@ -910,16 +1029,16 @@ func (r *run) finish(vols []VolumeCost, lbs []LBCost, skipped []string) {
 	}
 	if strings.Contains(r.versionString(), "-eks-") {
 		s.ControlPlane += 0.10 * HoursPerMonth
-		r.notes = append(r.notes, "The EKS control plane ($0.10 per hour) is included in the cluster total.")
+		r.note("The EKS control plane ($0.10 per hour) is included in the cluster total.")
 	}
 	s.Total = s.Compute + s.Storage + s.LoadBalancer + s.ControlPlane
 	for _, w := range r.wls {
 		w.Total = w.Compute + w.Storage
 	}
 	if len(skipped) > 0 {
-		r.notes = append(r.notes, "Kurix may not read "+strings.Join(skipped, ", ")+" with these credentials; the costs that depend on them are left out.")
+		r.note("Kurix may not read " + strings.Join(skipped, ", ") + " with these credentials; the costs that depend on them are left out.")
 	}
-	r.notes = append(r.notes, "Node cost is shared between pods by what they request (half by CPU, half by memory); capacity nobody requested is shown as unallocated, not charged to a namespace.")
+	r.note("Node cost is shared between pods by what they request (half by CPU, half by memory); capacity nobody requested is shown as unallocated, not charged to a namespace.")
 }
 
 func (r *run) versionString() string {

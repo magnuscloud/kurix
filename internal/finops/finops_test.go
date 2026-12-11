@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -174,14 +175,22 @@ type fakeAWS struct {
 	od, spot float64
 	err      error
 	calls    int
+	delay    time.Duration
+	mu       sync.Mutex
 }
 
 func (f *fakeAWS) OnDemandHourly(context.Context, string, string) (float64, error) {
+	time.Sleep(f.delay)
+	f.mu.Lock()
 	f.calls++
+	f.mu.Unlock()
 	return f.od, f.err
 }
 func (f *fakeAWS) SpotHourly(context.Context, string, string) (float64, error) {
+	time.Sleep(f.delay)
+	f.mu.Lock()
 	f.calls++
+	f.mu.Unlock()
 	return f.spot, f.err
 }
 
