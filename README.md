@@ -57,6 +57,52 @@ Tearing down a test cluster: `eksctl delete cluster` needs to reach the Kubernet
 
 ---
 
+## Desktop shortcut
+
+`node kurix.cjs ui` starts Kurix and opens your browser by itself, so a shortcut only has to run it from the repo folder.
+
+**Windows (PowerShell).** Run this once from the repo folder. It puts a **Kurix** icon on your Desktop:
+
+```powershell
+$repo = (Get-Location).Path
+$lnk  = Join-Path ([Environment]::GetFolderPath("Desktop")) "Kurix.lnk"
+$sh   = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+$sh.TargetPath       = "cmd.exe"
+$sh.Arguments        = '/k node kurix.cjs ui'
+$sh.WorkingDirectory = $repo
+$sh.Description      = "Kurix - Intelligent Kubernetes Operations"
+$sh.Save()
+```
+
+Double-click it: a terminal window opens, Kurix starts and the browser opens at http://127.0.0.1:9100. Close the terminal window to stop Kurix. The first launch after an update takes longer while the engine is rebuilt.
+
+- To update on every launch, change the arguments to `/k git pull ^& node kurix.cjs ui`.
+- For the demo cluster, add `--demo` (`/k node kurix.cjs ui --demo`).
+- Prefer a taskbar pin? Right-click the shortcut, then **Show more options**, then **Pin to taskbar**.
+- If you see "node is not recognized", install Node.js (see [Prerequisites](#prerequisites)) and open a new window.
+
+**macOS.** Create `~/Desktop/Kurix.command` with the lines below, then run `chmod +x ~/Desktop/Kurix.command`. Double-click opens Terminal and starts Kurix.
+
+```bash
+#!/bin/bash
+cd "/path/to/kurix" && node kurix.cjs ui
+```
+
+**Linux.** Create `~/Desktop/kurix.desktop` (then right-click, **Allow launching**):
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=Kurix
+Exec=node kurix.cjs ui
+Path=/path/to/kurix
+Terminal=true
+```
+
+**WSL.** Make the shortcut target `wsl.exe` with arguments `--cd /path/to/kurix -e node kurix.cjs ui` instead of `cmd.exe`.
+
+---
+
 ## Connect Amazon EKS through AWS SSO
 
 Kurix can set up cluster access for you, in the same way as Wayfinder: sign in once with your organisation's AWS SSO (IAM Identity Center), and Kurix
