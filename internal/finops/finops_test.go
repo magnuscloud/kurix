@@ -266,3 +266,26 @@ func TestKarpenterPools(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveSpotUsedInSpotOpportunity(t *testing.T) {
+	src := &fakeAWS{od: 0.2, spot: 0.1}
+	r := run(t, finops.Options{AWS: src, Prices: &finops.PriceBook{Offline: true, CachePath: t.TempDir() + "/p.json"}})
+	var spot *finops.Opportunity
+	for i := range r.Opportunities {
+		if r.Opportunities[i].Type == finops.TypeSpot {
+			spot = &r.Opportunities[i]
+		}
+	}
+	if spot == nil {
+		t.Fatal("no spot opportunity")
+	}
+	// One eligible node at $0.2/h: saving (0.2-0.1)*730 = 73, not 65% of 146.
+	if !near(spot.MonthlySavings, 73) || !strings.Contains(spot.Evidence[2], "live AWS Spot price history") {
+		t.Fatalf("live spot not used: %.2f %v", spot.MonthlySavings, spot.Evidence)
+	}
+	for _, n := range r.Nodes {
+		if n.Spot && strings.Contains(n.PriceSource, "(live") && strings.Contains(n.PriceSource, "(Spot)") {
+			t.Fatalf("confusing label %q", n.PriceSource)
+		}
+	}
+}

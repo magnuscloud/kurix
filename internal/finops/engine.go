@@ -81,10 +81,12 @@ type nodeRec struct {
 
 // run holds one analysis.
 type run struct {
-	in  *inspect.Inspector
-	o   Options
-	rep *Report
-	now time.Time
+	ctx    context.Context
+	liveOK bool
+	in     *inspect.Inspector
+	o      Options
+	rep    *Report
+	now    time.Time
 
 	nodes           []*nodeRec
 	nodeByName      map[string]*nodeRec
@@ -105,7 +107,7 @@ func Run(ctx context.Context, in *inspect.Inspector, o Options) (*Report, error)
 		o.Prices = DefaultPriceBook()
 	}
 	o.Settings = o.Settings.Normalised()
-	r := &run{in: in, o: o, now: time.Now().UTC(), wls: map[string]*wlRec{}, nodeByName: map[string]*nodeRec{}, pvcMount: map[string]*podRec{}, scs: map[string]*storagev1.StorageClass{}}
+	r := &run{ctx: ctx, in: in, o: o, now: time.Now().UTC(), wls: map[string]*wlRec{}, nodeByName: map[string]*nodeRec{}, pvcMount: map[string]*podRec{}, scs: map[string]*storagev1.StorageClass{}}
 	r.rep = &Report{
 		Context: in.ContextName(), GeneratedAt: r.now, Currency: "USD", Settings: o.Settings,
 		Namespaces: []NamespaceCost{}, Workloads: []WorkloadCost{}, Nodes: []NodeCost{}, Pools: []Pool{}, Volumes: []VolumeCost{},
@@ -425,6 +427,7 @@ func (r *run) priceNodes(ctx context.Context, nodes []corev1.Node) {
 				cancel()
 				if err == nil {
 					p = lp
+					r.liveOK = true
 				} else {
 					liveErr = err
 				}
@@ -439,7 +442,7 @@ func (r *run) priceNodes(ctx context.Context, nodes []corev1.Node) {
 		if nr.Spot {
 			if p.Spot > 0 {
 				hour = p.Spot
-				nr.PriceSource = p.Source + " (Spot)"
+				nr.PriceSource = fmt.Sprintf("live %s Spot price; On-Demand list $%.4f/h", strings.ToUpper(prov[:1])+prov[1:], p.List)
 			} else {
 				hour = p.List * (1 - spotDisc)
 				nr.PriceSource = fmt.Sprintf("%s, Spot estimated at %.0f%% below On-Demand", p.Source, spotDisc*100)
@@ -998,4 +1001,12 @@ func (r *run) rollup() {
 	})
 	rep.Notes = append(rep.Notes, r.notes...)
 	// Node rows were copied before opportunities; keep them in step.
+}
+
+// regionOf is the region a node's price was looked up in.
+func (r *run) regionOf(nr *nodeRec) string {
+	if v := label(nr.node, "topology.kubernetes.io/region", "failure-domain.beta.kubernetes.io/region"); v != "" {
+		return v
+	}
+	return r.rep.Region
 }

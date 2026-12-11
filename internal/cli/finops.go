@@ -55,7 +55,7 @@ Examples:
 func printFinOps(p *printer, f *finops.Report, top int) {
 	s := f.Summary
 	fmt.Fprintf(p.tw, "Cluster:\t%s (%s %s)\n", dash(f.Context), dash(f.Provider), f.Region)
-	fmt.Fprintf(p.tw, "Estimated cost:\t$%.0f a month (compute $%.0f, storage $%.0f, load balancers $%.0f)\n", s.Total, s.Compute, s.Storage, s.LoadBalancer)
+	fmt.Fprintf(p.tw, "Estimated cost:\t$%.0f a month (compute $%.0f, storage $%.0f, load balancers $%.0f, control plane $%.0f)\n", s.Total, s.Compute, s.Storage, s.LoadBalancer, s.ControlPlane)
 	if s.UsageKnown {
 		fmt.Fprintf(p.tw, "Compute is:\t$%.0f used, $%.0f requested but idle, $%.0f unallocated\n", s.Used, s.RequestedIdle, s.Unallocated)
 	}

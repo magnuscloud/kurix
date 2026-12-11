@@ -1,10 +1,12 @@
 package finops
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Thresholds. They are deliberately plain so each recommendation can be
@@ -415,6 +417,7 @@ func (r *run) spot(group string, ns []*nodeRec) {
 	}
 	var eligible []*nodeRec
 	var save float64
+	liveSpot := 0
 	for _, nr := range ns {
 		if nr.Spot {
 			continue
@@ -433,7 +436,18 @@ func (r *run) spot(group string, ns []*nodeRec) {
 		}
 		if ok && any {
 			eligible = append(eligible, nr)
-			save += nr.Monthly * disc
+			s := nr.Monthly * disc
+			// A live Spot quote beats the assumed discount.
+			if r.rep.Provider == "aws" && r.o.AWS != nil && r.liveOK {
+				c, cancel := context.WithTimeout(r.ctx, 15*time.Second)
+				p, err := r.o.Prices.LiveAWS(c, r.o.AWS, r.regionOf(nr), nr.InstanceType, true)
+				cancel()
+				if err == nil && p.Spot > 0 && p.Spot < nr.HourlyPrice {
+					s = (nr.HourlyPrice - p.Spot) * HoursPerMonth
+					liveSpot++
+				}
+			}
+			save += s
 		}
 	}
 	if len(eligible) == 0 {
@@ -448,6 +462,9 @@ func (r *run) spot(group string, ns []*nodeRec) {
 		"Nodes: " + strings.Join(names, ", ") + ".",
 		"Every non-DaemonSet pod on them belongs to a Deployment with 2 or more replicas, mounts no PersistentVolumeClaim and uses no hostPath.",
 		fmt.Sprintf("Spot priced at %.0f%% below On-Demand (the default for %s; set your own under Pricing). Real Spot prices vary by instance type, zone and time.", disc*100, r.rep.Provider),
+	}
+	if liveSpot > 0 {
+		ev[2] = fmt.Sprintf("Spot priced from the live AWS Spot price history for %d of %d node(s) (average over zones now); the rest use the assumed %.0f%% discount. Spot prices change over time.", liveSpot, len(eligible), disc*100)
 	}
 	command := ""
 	if karp {
@@ -553,4 +570,15 @@ func (r *run) poolKind(group string) string {
 		return "NodePool"
 	}
 	return "NodeGroup"
+}
+
+func sumMonthly(ns []*nodeRec) float64 {
+	var t float64
+	for _, n := range ns {
+		t += n.Monthly
+	}
+	if t == 0 {
+		return 1
+	}
+	return t
 }
