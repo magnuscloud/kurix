@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/magnuscloud/kurix/internal/assess"
+	"github.com/magnuscloud/kurix/internal/finops"
 	"github.com/magnuscloud/kurix/internal/rca"
 	"github.com/magnuscloud/kurix/internal/report"
 )
@@ -122,8 +123,14 @@ Examples:
 					return err
 				}
 				doc = report.AssessmentDoc(a)
+			} else if scope == "finops" {
+				f, err := finops.Run(ctx, in, finopsOptions(in))
+				if err != nil {
+					return err
+				}
+				doc = report.FinOpsDoc(f)
 			} else if scope != "" && scope != "health" {
-				return fmt.Errorf("unsupported scope %q (use health or assessment)", scope)
+				return fmt.Errorf("unsupported scope %q (use health, assessment or finops)", scope)
 			} else if len(args) == 1 {
 				t, err := rca.ParseTarget(args[0], "")
 				if err != nil {
@@ -169,7 +176,7 @@ Examples:
 	cmd.Flags().StringVar(&format, "format", "md", "md or pdf")
 	cmd.Flags().StringVar(&file, "out", "", "file to write (default: standard output; required for pdf)")
 	cmd.Flags().IntVar(&max, "max", 15, "most workloads to diagnose")
-	cmd.Flags().StringVar(&scope, "scope", "health", "health (health, root cause and assessment) or assessment")
+	cmd.Flags().StringVar(&scope, "scope", "health", "health (health, root cause and assessment), assessment or finops")
 	cmd.Flags().StringVar(&area, "area", "", "with --scope assessment: network, security or config (default all)")
 	cmd.Flags().BoolVar(&system, "include-system", false, "with --scope assessment: also assess kube-* and *-system namespaces")
 	cmd.Flags().BoolVar(&noAssess, "no-assessment", false, "leave the assessment out of the health report")

@@ -137,6 +137,8 @@ export interface Info {
   assess?: boolean;
   /** The multi-cluster view is available. */
   clusters?: boolean;
+  /** FinOps cost estimates and savings are available. */
+  finops?: boolean;
   /** The Namespaces view is available. */
   namespaces?: boolean;
   /** The resource explorer (any resource type, describe, YAML, logs) is available. */
@@ -835,4 +837,160 @@ export interface NamespaceUsage {
   rows: UsageRow[];
   totalCpuMilli: number;
   totalMemBytes: number;
+}
+
+// ---- FinOps ---------------------------------------------------------------
+
+export interface FinOpsSettings {
+  discountPercent: number;
+  spotDiscountPercent: number;
+  priceOverrides?: Record<string, number>;
+}
+
+export interface FinOpsSummary {
+  total: number;
+  compute: number;
+  storage: number;
+  loadBalancer: number;
+  controlPlane: number;
+  used: number;
+  requestedIdle: number;
+  unallocated: number;
+  usageKnown: boolean;
+  nodes: number;
+  spotNodes: number;
+  cpuAllocatable: number;
+  cpuRequested: number;
+  cpuUsed: number;
+  memAllocatableGiB: number;
+  memRequestedGiB: number;
+  memUsedGiB: number;
+  savingsTotal: number;
+  savingsConservative: number;
+  opportunities: number;
+}
+
+export interface FinOpsNamespace {
+  name: string;
+  total: number;
+  compute: number;
+  used: number;
+  requestedIdle: number;
+  storage: number;
+  loadBalancer: number;
+  pods: number;
+  workloads: number;
+  cpuRequested: number;
+  cpuUsed: number;
+  memRequestedGiB: number;
+  memUsedGiB: number;
+  efficiency: number;
+  savings: number;
+  sharePct: number;
+}
+
+export interface FinOpsWorkload {
+  kind: string;
+  namespace: string;
+  name: string;
+  replicas: number;
+  compute: number;
+  used: number;
+  requestedIdle: number;
+  storage: number;
+  total: number;
+  cpuRequested: number;
+  cpuUsed: number;
+  cpuP95: number;
+  memRequestedGiB: number;
+  memUsedGiB: number;
+  memP95GiB: number;
+  efficiency: number;
+  savings: number;
+  noRequests?: boolean;
+}
+
+export interface FinOpsNode {
+  name: string;
+  group: string;
+  role: string;
+  instanceType: string;
+  arch?: string;
+  zone?: string;
+  spot: boolean;
+  ready: boolean;
+  hourlyPrice: number;
+  listHourly: number;
+  monthly: number;
+  priceSource: string;
+  estimated?: boolean;
+  pods: number;
+  cpuAllocatable: number;
+  cpuRequested: number;
+  cpuUsed: number;
+  memAllocatableGiB: number;
+  memRequestedGiB: number;
+  memUsedGiB: number;
+  packingPct: number;
+  used: number;
+  requestedIdle: number;
+  unallocated: number;
+  flags: string[];
+}
+
+export interface FinOpsVolume {
+  namespace: string;
+  name: string;
+  sizeGiB: number;
+  storageClass?: string;
+  monthly: number;
+  usedBy?: string;
+  unused: boolean;
+}
+
+export interface FinOpsLB {
+  namespace: string;
+  name: string;
+  monthly: number;
+  endpoints: number;
+  unused: boolean;
+}
+
+export type FinOpsRisk = "Low" | "Medium" | "High";
+
+export interface FinOpsOpportunity {
+  id: string;
+  type: string;
+  title: string;
+  resource: { kind: string; namespace?: string; name: string };
+  namespace?: string;
+  monthlySavings: number;
+  risk: FinOpsRisk;
+  confidence: "High" | "Medium" | "Low";
+  priority: "P1" | "P2" | "P3";
+  score: number;
+  message: string;
+  evidence: string[];
+  action: string;
+  command?: string;
+  caveats?: string[];
+}
+
+export interface FinOpsReport {
+  context: string;
+  provider: string;
+  region?: string;
+  generatedAt: string;
+  currency: string;
+  summary: FinOpsSummary;
+  namespaces: FinOpsNamespace[];
+  workloads: FinOpsWorkload[];
+  nodes: FinOpsNode[];
+  volumes: FinOpsVolume[];
+  loadBalancers: FinOpsLB[];
+  opportunities: FinOpsOpportunity[];
+  settings: FinOpsSettings;
+  pricing: { sources: string[]; disclaimer: string };
+  usage: { available: boolean; source: string; window?: string; confidence: string; reason?: string };
+  notes: string[];
 }

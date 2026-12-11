@@ -17,11 +17,13 @@ import (
 
 	"github.com/magnuscloud/kurix/internal/assess"
 	"github.com/magnuscloud/kurix/internal/explain"
+	"github.com/magnuscloud/kurix/internal/finops"
 	"github.com/magnuscloud/kurix/internal/fleet"
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/live"
 	"github.com/magnuscloud/kurix/internal/rca"
 	"github.com/magnuscloud/kurix/internal/report"
+	"github.com/magnuscloud/kurix/internal/setupapi"
 	"github.com/magnuscloud/kurix/internal/version"
 )
 
@@ -72,6 +74,14 @@ type NamespaceViewer interface {
 	Namespaces(ctx context.Context) ([]inspect.NamespaceInfo, error)
 	Namespace(ctx context.Context, name string) (*inspect.NamespaceDetail, error)
 	NamespaceSection(ctx context.Context, name, section string) (any, error)
+}
+
+// FinOpser estimates the cluster's cost and finds savings (read-only). The
+// settings are the person's pricing choices for the current cluster.
+type FinOpser interface {
+	FinOps(ctx context.Context) (*finops.Report, error)
+	FinOpsSettings() (string, finops.Settings)
+	SetFinOpsSettings(s finops.Settings) error
 }
 
 // Fleet summarises every cluster Kurix can reach.
@@ -134,6 +144,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/report", s.report)
 	mux.HandleFunc("GET /api/v1/assess", s.snap(s.assess))
 	mux.HandleFunc("GET /api/v1/clusters", s.clusters)
+	mux.HandleFunc("GET /api/v1/finops", s.finops)
+	mux.HandleFunc("GET /api/v1/finops/settings", s.finopsSettings)
+	// Saving pricing settings writes one small local file, never the
+	// cluster; like the setup API it is for a browser on this machine.
+	mux.Handle("POST "+finopsSettingsPath, setupapi.LocalOnly(http.HandlerFunc(s.finopsSave)))
 	if s.explain.Enabled() {
 		mux.HandleFunc("GET /api/v1/explain", s.explainRCA)
 	}
@@ -154,6 +169,10 @@ func (s *Server) Handler() http.Handler {
 // machine (kubeconfig, AWS config) and has its own loopback-only checks.
 func (s *Server) readOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == finopsSettingsPath {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if s.setup != nil && r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, SetupPrefix) {
 			next.ServeHTTP(w, r)
 			return
@@ -223,6 +242,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	}
 	_, body["assess"] = s.insp.(Assessor)
 	_, body["clusters"] = s.insp.(Fleet)
+	_, body["finops"] = s.insp.(FinOpser)
 	_, body["namespaces"] = s.insp.(NamespaceViewer)
 	_, body["explore"] = s.insp.(currentInspector)
 	_, body["charts"] = s.insp.(currentInspector)
@@ -418,7 +438,23 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	var doc *report.Doc
 	name := "kurix-report"
-	if q.Get("scope") == "assessment" {
+	if q.Get("scope") == "finops" {
+		f, ok := s.insp.(FinOpser)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("FinOps is not available"))
+			return
+		}
+		rep, err := f.FinOps(ctx)
+		if err != nil {
+			respond(w, s.log, func() (any, error) { return nil, err })
+			return
+		}
+		doc = report.FinOpsDoc(rep)
+		name = "kurix-finops"
+		if rep.Context != "" {
+			name += "-" + rep.Context
+		}
+	} else if q.Get("scope") == "assessment" {
 		o, err := assessOptions(r)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)

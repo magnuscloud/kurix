@@ -30,6 +30,7 @@ type Inspector struct {
 	explore *explore.Explorer // nil: no resource explorer
 	metrics MetricsFunc       // nil: read the cluster's metrics API
 	charts  *metrics.Service  // nil: no history charts
+	extra   map[string]any
 }
 
 // New returns an Inspector. contextName and server are informational only.
@@ -501,4 +502,27 @@ func eventInfo(e *corev1.Event) EventInfo {
 		Source:    src,
 		LastSeen:  last,
 	}
+}
+
+// WithExtra attaches an optional capability (FinOps usage in the demo) that
+// packages above inspect look up by name. It returns the inspector.
+func (in *Inspector) WithExtra(name string, v any) *Inspector {
+	if in.extra == nil {
+		in.extra = map[string]any{}
+	}
+	in.extra[name] = v
+	return in
+}
+
+// Extra returns a capability attached with WithExtra, or nil.
+func (in *Inspector) Extra(name string) any { return in.extra[name] }
+
+// PodMetrics reads pod usage in a namespace from the metrics API
+// (metrics-server), or from the demo's stand-in.
+func (in *Inspector) PodMetrics(ctx context.Context, ns string) ([]PodMetrics, error) {
+	read := in.metrics
+	if read == nil {
+		read = in.clusterMetrics
+	}
+	return read(ctx, ns)
 }

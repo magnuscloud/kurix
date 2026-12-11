@@ -3,6 +3,8 @@ import type {
   Account,
   AssessArea,
   AssessReport,
+  FinOpsReport,
+  FinOpsSettings,
   FleetOverview,
   ClusterHealth,
   ClusterList,
@@ -327,6 +329,10 @@ export const api = {
       { system: includeSystem ? 1 : undefined },
       signal,
     ),
+  /** Cost estimate and savings opportunities for the current cluster. */
+  finops: (signal?: AbortSignal) => get<FinOpsReport>("/finops", {}, signal),
+  finopsSettings: (signal?: AbortSignal) =>
+    get<{ context: string; settings: FinOpsSettings }>("/finops/settings", {}, signal),
   /** The multi-cluster view; scan starts a background scan of every context. */
   clusters: (scan = false, signal?: AbortSignal) =>
     get<FleetOverview>("/clusters", { scan: scan ? 1 : undefined }, signal),
@@ -405,6 +411,30 @@ export function assessReportURL(
   if (area) qs.set("area", area);
   if (includeSystem) qs.set("system", "1");
   return `${BASE}/report?${qs}`;
+}
+
+/** URL that downloads the FinOps report. */
+export function finopsReportURL(format: "md" | "pdf"): string {
+  return `${BASE}/report?${new URLSearchParams({ format, scope: "finops" })}`;
+}
+
+/** Saves the person's pricing choices (one small local file; needs a browser on this machine). */
+export async function saveFinopsSettings(s: FinOpsSettings): Promise<void> {
+  const r = await fetch(`${BASE}/finops/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Kurix-Request": "1", Accept: "application/json" },
+    body: JSON.stringify(s),
+  });
+  if (!r.ok) {
+    let msg = `HTTP ${r.status}`;
+    try {
+      msg = ((await r.json()) as { error?: string }).error ?? msg;
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(msg);
+  }
+  forceRefresh();
 }
 
 /** Kinds Kurix can diagnose. */

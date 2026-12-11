@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -11,6 +12,7 @@ import (
 	"github.com/magnuscloud/kurix/internal/assess"
 	"github.com/magnuscloud/kurix/internal/connect"
 	"github.com/magnuscloud/kurix/internal/demo"
+	"github.com/magnuscloud/kurix/internal/finops"
 	"github.com/magnuscloud/kurix/internal/fleet"
 	"github.com/magnuscloud/kurix/internal/inspect"
 	"github.com/magnuscloud/kurix/internal/onboard"
@@ -131,6 +133,31 @@ type localEngine struct {
 
 func (e localEngine) Assess(ctx context.Context, o assess.Options) (*assess.Report, error) {
 	return assess.Run(ctx, e.Inspector, o)
+}
+
+func (e localEngine) FinOps(ctx context.Context) (*finops.Report, error) {
+	return finops.Run(ctx, e.Inspector, finops.Options{Settings: demoFinOpsConfig.Get(demo.ContextName), Prices: demo.Prices()})
+}
+
+// The demo keeps its pricing choices for this run only.
+var demoFinOpsConfig = &demoSettings{}
+
+type demoSettings struct {
+	mu sync.Mutex
+	s  finops.Settings
+}
+
+func (d *demoSettings) Get(string) finops.Settings { d.mu.Lock(); defer d.mu.Unlock(); return d.s }
+
+func (e localEngine) FinOpsSettings() (string, finops.Settings) {
+	return demo.ContextName, demoFinOpsConfig.Get("")
+}
+
+func (e localEngine) SetFinOpsSettings(s finops.Settings) error {
+	demoFinOpsConfig.mu.Lock()
+	demoFinOpsConfig.s = s.Normalised()
+	demoFinOpsConfig.mu.Unlock()
+	return nil
 }
 
 func (e localEngine) Fleet(ctx context.Context, _ bool) (*fleet.Overview, error) {

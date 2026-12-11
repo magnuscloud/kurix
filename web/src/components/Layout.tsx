@@ -17,7 +17,7 @@ const NAV: {
   end?: boolean;
   prefetch: (ns?: string) => void;
   /** Shown only when the engine offers it (see /api/v1/info). */
-  needs?: "assess" | "clusters" | "namespaces" | "explore";
+  needs?: "assess" | "clusters" | "namespaces" | "explore" | "finops";
   group: string;
   /** Problem count taken from the health summary already loaded. */
   count?: (h: ClusterHealth) => number;
@@ -97,6 +97,42 @@ const NAV: {
     prefetch: () => void api.assess().catch(ignore),
   },
   {
+    to: "/finops",
+    group: "FinOps",
+    label: "Cost overview",
+    end: true,
+    needs: "finops",
+    prefetch: () => void api.finops().catch(ignore),
+  },
+  {
+    to: "/finops/namespaces",
+    group: "FinOps",
+    label: "By namespace",
+    needs: "finops",
+    prefetch: () => void api.finops().catch(ignore),
+  },
+  {
+    to: "/finops/nodes",
+    group: "FinOps",
+    label: "Nodes",
+    needs: "finops",
+    prefetch: () => void api.finops().catch(ignore),
+  },
+  {
+    to: "/finops/opportunities",
+    group: "FinOps",
+    label: "Opportunities",
+    needs: "finops",
+    prefetch: () => void api.finops().catch(ignore),
+  },
+  {
+    to: "/finops/pricing",
+    group: "FinOps",
+    label: "Pricing",
+    needs: "finops",
+    prefetch: () => void api.finops().catch(ignore),
+  },
+  {
     to: "/clusters",
     group: "Manage",
     label: "Clusters",
@@ -150,14 +186,15 @@ export function Layout() {
     });
   const visible = NAV.filter((n) => !n.needs || info.data?.[n.needs]);
   const groups = [
-    ...["Cluster", "Workloads", "Diagnose", "Manage"].map((name) => ({
+    ...["Cluster", "Workloads", "Diagnose", "FinOps", "Manage"].map((name) => ({
       name,
       items: visible.filter((n) => n.group === name),
     })),
   ];
+  const manage = groups.find((g) => g.name === "Manage")!;
   if (canSetup)
-    groups[3].items = [
-      ...groups[3].items,
+    manage.items = [
+      ...manage.items,
       {
         to: "/setup",
         label: "Connect AWS",

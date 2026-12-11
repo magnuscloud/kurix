@@ -43,9 +43,10 @@ func objects(now time.Time) []runtime.Object {
 	objs = append(objs,
 		node("ip-10-0-1-11", "control-plane", true, ago(40*day)),
 		node("ip-10-0-2-21", "worker", true, ago(40*day)),
-		node("ip-10-0-2-22", "worker", true, ago(12*day), corev1.NodeMemoryPressure),
+		spotNode(node("ip-10-0-2-22", "worker", true, ago(12*day), corev1.NodeMemoryPressure)),
 		node("ip-10-0-3-31", "worker", false, ago(3*day)),
 	)
+	objs = append(objs, finopsNodes(ago(20*day))...)
 
 	type app struct {
 		ns, name, image string
@@ -116,6 +117,7 @@ func objects(now time.Time) []runtime.Object {
 	objs = append(objs, extraObjects(now)...)
 	objs = append(objs, assessObjects(now)...)
 	objs = append(objs, nsObjects()...)
+	objs = append(objs, finopsObjects(now)...)
 	objs = append(objs,
 		event("kube-system", "node-ip-10-0-3-31", "Node", "ip-10-0-3-31", corev1.EventTypeWarning, "NodeNotReady",
 			"Node ip-10-0-3-31 status is now: NodeNotReady", "node-controller", 3, now.Add(-14*time.Minute)),
@@ -137,11 +139,15 @@ func node(name, role string, ready bool, created metav1.Time, pressure ...corev1
 			Name:              name,
 			CreationTimestamp: created,
 			Labels: map[string]string{
-				"node-role.kubernetes.io/" + role: "",
-				"kubernetes.io/os":                "linux",
-				"topology.kubernetes.io/zone":     "us-east-1a",
+				"node-role.kubernetes.io/" + role:  "",
+				"kubernetes.io/os":                 "linux",
+				"topology.kubernetes.io/zone":      "us-east-1a",
+				"topology.kubernetes.io/region":    "us-east-1",
+				"node.kubernetes.io/instance-type": "m5.xlarge",
+				"kubernetes.io/arch":               "amd64",
 			},
 		},
+		Spec: corev1.NodeSpec{ProviderID: "aws:///us-east-1a/i-0" + fmt.Sprintf("%x", len(name)*7919+int(name[len(name)-1]))},
 		Status: corev1.NodeStatus{
 			Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: status}},
 			Addresses:  []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "10.0." + name[6:7] + "." + name[len(name)-2:]}},
@@ -155,6 +161,10 @@ func node(name, role string, ready bool, created metav1.Time, pressure ...corev1
 				corev1.ResourceMemory: resource.MustParse("15104Mi"),
 			},
 		},
+	}
+	if role == "worker" {
+		n.Labels["eks.amazonaws.com/nodegroup"] = "ng-general"
+		n.Labels["eks.amazonaws.com/capacityType"] = "ON_DEMAND"
 	}
 	for _, p := range pressure {
 		n.Status.Conditions = append(n.Status.Conditions, corev1.NodeCondition{Type: p, Status: corev1.ConditionTrue})

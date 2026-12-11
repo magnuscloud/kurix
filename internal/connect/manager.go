@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/magnuscloud/kurix/internal/assess"
+	"github.com/magnuscloud/kurix/internal/finops"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"log/slog"
@@ -37,6 +38,8 @@ type Manager struct {
 
 	keepAliveOnce sync.Once
 	assessC       swr[*assess.Report]
+	finopsC       swr[*finops.Report]
+	fo            finopsState
 	rcaC          swr[*rca.Report]
 	informersBusy atomic.Bool
 	activeScan    atomic.Bool

@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Assessment } from "./pages/Assessment";
 import { Clusters } from "./pages/Clusters";
+import { FinOpsNamespaces, FinOpsNodes, FinOpsOpportunities, FinOpsOverview, FinOpsPricing } from "./pages/FinOps";
 import { Deployments } from "./pages/Deployments";
 import { Diagnose } from "./pages/Diagnose";
 import { Events } from "./pages/Events";
@@ -58,6 +59,12 @@ export function App() {
               />
             }
           />
+          <Route path="finops" element={<FinOpsOverview />} />
+          <Route path="finops/namespaces" element={<FinOpsNamespaces />} />
+          <Route path="finops/namespaces/:name" element={<FinOpsNamespaces />} />
+          <Route path="finops/nodes" element={<FinOpsNodes />} />
+          <Route path="finops/opportunities" element={<FinOpsOpportunities />} />
+          <Route path="finops/pricing" element={<FinOpsPricing />} />
           <Route path="clusters" element={<Clusters />} />
           <Route path="setup" element={<Setup />} />
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -380,3 +380,29 @@ pre.yaml .ln { display: inline-block; width: 44px; padding-right: 12px; text-ali
 .chart-warn { color: var(--critical); margin: 4px 0 0; }
 .metrics-none { padding: 4px 16px 12px; }
 .metrics-none table { margin-top: 4px; }
+
+/* ---- FinOps ---- */
+.tabs .tab-link { font: inherit; padding: 8px 14px; color: var(--muted, #64748b); border-bottom: 2px solid transparent; margin-bottom: -1px; text-decoration: none; }
+.tabs .tab-link:hover { color: var(--text); text-decoration: none; }
+.tabs .tab-link.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.finops-note { background: var(--warning-bg); color: var(--text); border: 1px solid var(--border); border-left: 4px solid var(--warning); border-radius: 6px; padding: 8px 12px; font-size: 13px; margin: 0 0 6px; }
+.card-pad { padding: 8px 16px 12px; }
+.card .card-pad.muted { margin: 0; }
+.split-bar { display: flex; height: 22px; border-radius: 6px; overflow: hidden; background: var(--unknown-bg); margin: 6px 0 12px; }
+.split-seg { height: 100%; }
+.seg-used { background: var(--healthy); }
+.seg-idle { background: var(--warning); }
+.seg-free { background: #94a3b8; }
+.split-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.split-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
+.hbar { height: 8px; background: var(--unknown-bg); border-radius: 4px; overflow: hidden; min-width: 90px; }
+.hbar > div { height: 100%; background: var(--accent); border-radius: 4px; }
+.hbar > div.low { background: var(--warning); }
+.hbar > div.high { background: var(--critical); }
+.bar-cell { min-width: 120px; }
+.total-row td { border-top: 2px solid var(--border); }
+.plain-list { margin: 0; padding-left: 34px; display: grid; gap: 6px; }
+.form-grid { display: grid; gap: 14px; }
+.form-grid input { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); }
+.ok-text { color: var(--healthy); }
+.err-text { color: var(--critical); }
