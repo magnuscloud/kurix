@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -287,5 +288,44 @@ func TestLiveSpotUsedInSpotOpportunity(t *testing.T) {
 		if n.Spot && strings.Contains(n.PriceSource, "(live") && strings.Contains(n.PriceSource, "(Spot)") {
 			t.Fatalf("confusing label %q", n.PriceSource)
 		}
+	}
+}
+
+func TestBuiltinTableEmbedded(t *testing.T) {
+	tb, err := finops.ParseTable(finops.BuiltinTableJSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tb.Updated == "" || finops.TableUpdated() != tb.Updated {
+		t.Fatalf("table date missing: %q", tb.Updated)
+	}
+	pb := &finops.PriceBook{Offline: true}
+	p := pb.Lookup(context.Background(), "aws", "us-east-1", "m5.large", 2, 8)
+	if !near(p.List, 0.096) || !strings.Contains(p.Source, "built-in table of "+tb.Updated) {
+		t.Fatalf("m5.large = %+v", p)
+	}
+	if p := pb.Lookup(context.Background(), "azure", "eastus", "Standard_D2as_v4", 2, 8); p.Guessed {
+		t.Fatalf("azure entry missing: %+v", p)
+	}
+}
+
+func TestLastKnownLivePriceBeatsBuiltin(t *testing.T) {
+	path := t.TempDir() + "/prices.json"
+	old := time.Now().Add(-10 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	body := `{"aws|us-east-1|m5.large":{"List":0.5,"Spot":0.2,"At":"` + old + `"}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pb := &finops.PriceBook{Offline: true, CachePath: path}
+	p := pb.Lookup(context.Background(), "aws", "us-east-1", "m5.large", 2, 8)
+	if p.List != 0.5 || !strings.Contains(p.Source, "last live price saved") {
+		t.Fatalf("stale live price not used: %+v", p)
+	}
+	if p.Spot != 0 {
+		t.Fatalf("a stale Spot price must not be used: %+v", p)
+	}
+	other := pb.Lookup(context.Background(), "aws", "us-east-1", "c5.large", 2, 4)
+	if strings.Contains(other.Source, "last live") {
+		t.Fatalf("unrelated type: %+v", other)
 	}
 }

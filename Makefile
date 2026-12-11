@@ -11,7 +11,7 @@ LDFLAGS := -s -w \
 	-X $(PKG)/internal/version.Date=$(DATE)
 IMAGE   ?= kurix:$(VERSION)
 
-.PHONY: help build build-go ui test test-go test-ui test-launcher lint run demo docker clean
+.PHONY: refresh-prices help build build-go ui test test-go test-ui test-launcher lint run demo docker clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -34,6 +34,9 @@ test-launcher: ## Test the kurix.cjs launcher
 
 test-ui: ## Type-check and test the UI
 	cd web && npm run typecheck && npm test
+
+refresh-prices: ## Refresh the built-in FinOps price table from the AWS and Azure price APIs (needs pricing:GetProducts)
+	go run ./cmd/refreshprices
 
 lint: ## Run go vet and check formatting
 	go vet ./...

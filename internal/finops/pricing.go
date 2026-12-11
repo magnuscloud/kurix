@@ -2,6 +2,7 @@ package finops
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,41 +66,34 @@ func DefaultPriceBook() *PriceBook {
 	return pb
 }
 
-// awsLarge is the us-east-1 Linux On-Demand price of the .large size.
-var awsLarge = map[string]float64{
-	"m4": 0.10, "m5": 0.096, "m5a": 0.086, "m5n": 0.119, "m6i": 0.096, "m6a": 0.0864, "m6g": 0.077, "m7i": 0.1008, "m7a": 0.1159, "m7g": 0.0816,
-	"c4": 0.10, "c5": 0.085, "c5a": 0.077, "c6i": 0.085, "c6a": 0.0765, "c6g": 0.068, "c7i": 0.0893, "c7g": 0.0725,
-	"r4": 0.133, "r5": 0.126, "r5a": 0.113, "r6i": 0.126, "r6a": 0.1134, "r6g": 0.1008, "r7i": 0.1323, "r7g": 0.1071,
-	"t2": 0.0928, "t3": 0.0832, "t3a": 0.0752, "t4g": 0.0672,
+//go:embed prices.json
+var pricesJSON []byte
+
+// table is the built-in reference price table (prices.json), refreshed from
+// the AWS Price List and Azure Retail Prices APIs by `go run ./cmd/refreshprices`.
+type table struct {
+	Updated string `json:"updated"`
+	AWS     struct {
+		Large  map[string]float64 `json:"largeUSEast1"`
+		Arm    map[string]string  `json:"armEquivalent"`
+		Region map[string]float64 `json:"regionFactor"`
+	} `json:"aws"`
+	Azure struct {
+		Two   map[string]float64 `json:"twoVCPUEastUS"`
+		Fixed map[string]float64 `json:"fixedEastUS"`
+	} `json:"azure"`
 }
 
-// awsArm maps an x86 family to its Graviton counterpart.
-var awsArm = map[string]string{
-	"m5": "m6g", "m5a": "m6g", "m6i": "m6g", "m6a": "m6g", "m7i": "m7g", "m7a": "m7g",
-	"c5": "c6g", "c5a": "c6g", "c6i": "c6g", "c6a": "c6g", "c7i": "c7g",
-	"r5": "r6g", "r5a": "r6g", "r6i": "r6g", "r6a": "r6g", "r7i": "r7g",
-	"t3": "t4g", "t3a": "t4g", "t2": "t4g",
+var tbl table
+
+func init() {
+	if err := json.Unmarshal(pricesJSON, &tbl); err != nil {
+		panic("finops: bad prices.json: " + err.Error())
+	}
 }
 
-// awsRegion is each region's price relative to us-east-1 (rounded; the
-// real factor varies a little by family).
-var awsRegion = map[string]float64{
-	"us-east-1": 1, "us-east-2": 1, "us-west-2": 1, "us-west-1": 1.17, "ca-central-1": 1.07,
-	"eu-west-1": 1.1, "eu-west-2": 1.14, "eu-west-3": 1.16, "eu-central-1": 1.14, "eu-north-1": 1.0,
-	"ap-south-1": 1.05, "ap-southeast-1": 1.17, "ap-southeast-2": 1.17, "ap-northeast-1": 1.2, "ap-northeast-2": 1.15,
-	"sa-east-1": 1.5,
-}
-
-// azure2 is the East US Linux pay-as-you-go price of the 2-vCPU size, keyed
-// by series letter, suffix and version.
-var azure2 = map[string]float64{
-	"Ds_v3": 0.096, "Ds_v4": 0.096, "Ds_v5": 0.096, "Das_v4": 0.096, "Das_v5": 0.086, "Dds_v5": 0.113,
-	"Es_v3": 0.126, "Es_v4": 0.126, "Es_v5": 0.126, "Fs_v2": 0.085,
-}
-
-var azureFixed = map[string]float64{
-	"Standard_B1s": 0.0104, "Standard_B2s": 0.0416, "Standard_B2ms": 0.0832, "Standard_B4ms": 0.166, "Standard_B8ms": 0.333,
-}
+// TableUpdated says when the built-in table was last refreshed.
+func TableUpdated() string { return tbl.Updated }
 
 var (
 	awsTypeRE   = regexp.MustCompile(`^([a-z]+[0-9]+[a-z]*)\.([0-9]*)([a-z]+)$`)
@@ -144,7 +138,7 @@ func ArmEquivalent(t string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	arm, ok := awsArm[m[1]]
+	arm, ok := tbl.AWS.Arm[m[1]]
 	if !ok {
 		return "", false
 	}
@@ -160,16 +154,16 @@ func builtin(provider, region, typ string) (float64, string, bool) {
 		if m == nil {
 			return 0, "", false
 		}
-		base, ok := awsLarge[m[1]]
+		base, ok := tbl.AWS.Large[m[1]]
 		units := sizeUnits(m[2], m[3])
 		if !ok || units == 0 {
 			return 0, "", false
 		}
-		f, known := awsRegion[region]
+		f, known := tbl.AWS.Region[region]
 		if !known {
 			f = 1.15
 		}
-		src := "AWS On-Demand list price (built-in reference, us-east-1"
+		src := "AWS On-Demand list price (built-in table of " + tbl.Updated + ", us-east-1"
 		if region != "" && region != "us-east-1" {
 			if known {
 				src += fmt.Sprintf(" × %.2f for %s", f, region)
@@ -179,19 +173,19 @@ func builtin(provider, region, typ string) (float64, string, bool) {
 		}
 		return base * units * f, src + ")", true
 	case "azure":
-		if p, ok := azureFixed[typ]; ok {
-			return p, "Azure pay-as-you-go list price (built-in reference, East US)", true
+		if p, ok := tbl.Azure.Fixed[typ]; ok {
+			return p, "Azure pay-as-you-go list price (built-in table of " + tbl.Updated + ", East US)", true
 		}
 		m := azureTypeRE.FindStringSubmatch(typ)
 		if m == nil {
 			return 0, "", false
 		}
-		base, ok := azure2[m[1]+m[3]+"_v"+m[4]]
+		base, ok := tbl.Azure.Two[m[1]+m[3]+"_v"+m[4]]
 		n, _ := strconv.Atoi(m[2])
 		if !ok || n == 0 {
 			return 0, "", false
 		}
-		return base * float64(n) / 2, "Azure pay-as-you-go list price (built-in reference, East US)", true
+		return base * float64(n) / 2, "Azure pay-as-you-go list price (built-in table of " + tbl.Updated + ", East US)", true
 	}
 	return 0, "", false
 }
@@ -203,6 +197,10 @@ func (pb *PriceBook) Lookup(ctx context.Context, provider, region, typ string, v
 		if p, ok := pb.azureLive(ctx, region, typ); ok {
 			return p
 		}
+	}
+	// The last live price Kurix saw beats the built-in table, however old.
+	if p, ok := pb.lastKnown(provider, region, typ); ok {
+		return p
 	}
 	if p, src, ok := builtin(provider, region, typ); ok {
 		return Price{List: p, Source: src}
@@ -364,3 +362,35 @@ func (pb *PriceBook) LiveAWS(ctx context.Context, src AWSPriceSource, region, ty
 	}
 	return p, nil
 }
+
+// lastKnown returns the last live price saved for an instance type, even
+// when it is older than the day it is trusted for: it is closer to the truth
+// than a table entered at release time. It is labelled with its date.
+func (pb *PriceBook) lastKnown(provider, region, typ string) (Price, bool) {
+	if provider != "aws" && provider != "azure" {
+		return Price{}, false
+	}
+	pb.mu.Lock()
+	defer pb.mu.Unlock()
+	pb.load()
+	c, ok := pb.cache[provider+"|"+region+"|"+typ]
+	if !ok || c.List <= 0 {
+		return Price{}, false
+	}
+	return Price{List: c.List, Source: "last live price saved " + c.At.Format("2 Jan 2006 15:04") + " (a live lookup is not available now)"}, true
+}
+
+// Table is the built-in price table in a form the refresh tool can rewrite.
+type Table = table
+
+// ParseTable reads prices.json content.
+func ParseTable(b []byte) (*Table, error) {
+	var t table
+	if err := json.Unmarshal(b, &t); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// BuiltinTableJSON is the embedded prices.json.
+func BuiltinTableJSON() []byte { return pricesJSON }

@@ -137,6 +137,8 @@ AWS permissions used by the chosen role (all covered by `ReadOnlyAccess` or `Vie
 
 **FinOps live prices** (optional, both read-only and covered by `ReadOnlyAccess`): `pricing:GetProducts` (the AWS Price List, always called in us-east-1) for On-Demand prices and `ec2:DescribeSpotPriceHistory` for Spot nodes. Kurix asks once per instance type and region and keeps the answer for 24 hours in `$KURIX_HOME/finops-prices.json`, so it adds a handful of calls a day, not one per page view. If the role may not call them, or the cluster was not added with Connect AWS, Kurix uses its built-in us-east-1 price table (with a regional factor) and says so on the Pricing page. Azure prices come from the public Azure Retail Prices API and need no sign-in.
 
+Price order: live price (cached 24 h), then the last live price Kurix saved (shown with its date), then the built-in table (`internal/finops/prices.json`, shown with its date), then an estimate from vCPU and memory. Before a release run `make refresh-prices` (`go run ./cmd/refreshprices`, needs AWS credentials with `pricing:GetProducts`; `-dry-run` shows changes without writing) to refresh that table.
+
 ---
 
 ## Vision
