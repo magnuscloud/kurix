@@ -74,3 +74,19 @@ export function overridesText(o?: Record<string, number>): string {
     .map(([k, v]) => `${k}=${v}`)
     .join(", ");
 }
+
+export const PROVISIONER_LABEL: Record<string, string> = {
+  karpenter: "Karpenter NodePool",
+  "eks-managed": "EKS node group",
+  "aks-pool": "AKS node pool",
+  "self-managed": "Nodes",
+};
+
+/** One line about how a Karpenter NodePool is set up to save money. */
+export function karpenterLine(k?: { found: boolean; consolidationPolicy?: string; consolidateAfter?: string; capacityTypes?: string[]; archs?: string[]; blocked?: string }): string {
+  if (!k || !k.found) return "NodePool settings could not be read";
+  const parts = [`consolidation ${k.consolidationPolicy || "not set"}${k.consolidateAfter ? ` after ${k.consolidateAfter}` : ""}`];
+  if (k.capacityTypes?.length) parts.push(`capacity ${k.capacityTypes.join("/")}`);
+  if (k.archs?.length) parts.push(k.archs.join("/"));
+  return parts.join(" · ");
+}

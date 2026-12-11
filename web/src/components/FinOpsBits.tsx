@@ -129,7 +129,7 @@ export function PriorityBadge({ p }: { p: FinOpsOpportunity["priority"] }) {
 export function oppResource(o: FinOpsOpportunity): ReactNode {
   const r = o.resource;
   const text = r.namespace ? `${r.namespace}/${r.name}` : r.name;
-  if (r.kind === "NodeGroup") return <span className="mono">{text}</span>;
+  if (r.kind === "NodeGroup" || r.kind === "NodePool") return <span className="mono">{text}</span>;
   return (
     <ResourceLink kind={r.kind} namespace={r.namespace} name={r.name}>
       {text}

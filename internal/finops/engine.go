@@ -88,6 +88,7 @@ type run struct {
 
 	nodes           []*nodeRec
 	nodeByName      map[string]*nodeRec
+	pools           map[string]*Pool
 	pods            []*podRec
 	wls             map[string]*wlRec
 	pvcMount        map[string]*podRec // ns/pvc -> a pod that mounts it
@@ -107,7 +108,7 @@ func Run(ctx context.Context, in *inspect.Inspector, o Options) (*Report, error)
 	r := &run{in: in, o: o, now: time.Now().UTC(), wls: map[string]*wlRec{}, nodeByName: map[string]*nodeRec{}, pvcMount: map[string]*podRec{}, scs: map[string]*storagev1.StorageClass{}}
 	r.rep = &Report{
 		Context: in.ContextName(), GeneratedAt: r.now, Currency: "USD", Settings: o.Settings,
-		Namespaces: []NamespaceCost{}, Workloads: []WorkloadCost{}, Nodes: []NodeCost{}, Volumes: []VolumeCost{},
+		Namespaces: []NamespaceCost{}, Workloads: []WorkloadCost{}, Nodes: []NodeCost{}, Pools: []Pool{}, Volumes: []VolumeCost{},
 		LoadBalancers: []LoadBalancerAlias{}, Opportunities: []Opportunity{}, Notes: []string{},
 	}
 	cs := in.Clientset()
@@ -228,6 +229,7 @@ func Run(ctx context.Context, in *inspect.Inspector, o Options) (*Report, error)
 	r.priceNodes(ctx, nl.Items)
 	r.indexPods(pl.Items, rss, jobs, deps, sts, dss)
 	r.allocate()
+	r.loadPools(ctx)
 	vols := r.volumes(pvcs)
 	lbs := r.loadBalancers(svcs, slices)
 	r.finish(vols, lbs, skipped)
@@ -380,6 +382,11 @@ func (r *run) priceNodes(ctx context.Context, nodes []corev1.Node) {
 			}
 		}
 		nr.Group = label(n, "eks.amazonaws.com/nodegroup", "karpenter.sh/nodepool", "karpenter.sh/provisioner-name", "kubernetes.azure.com/agentpool", "agentpool", "alpha.eksctl.io/nodegroup-name")
+		nr.Provisioner = ProvOther
+		if pv, g := provisionerOf(n.Labels); g != "" {
+			nr.Provisioner = pv
+			nr.Group = g
+		}
 		if nr.Group == "" {
 			nr.Group = nr.InstanceType
 			if nr.Group == "" {

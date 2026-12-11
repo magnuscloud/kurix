@@ -910,9 +910,33 @@ export interface FinOpsWorkload {
   noRequests?: boolean;
 }
 
+export interface FinOpsKarpenter {
+  found: boolean;
+  consolidationPolicy?: string;
+  consolidateAfter?: string;
+  budgets?: string[];
+  capacityTypes?: string[];
+  archs?: string[];
+  limits?: string;
+  blocked?: string;
+}
+
+export interface FinOpsPool {
+  name: string;
+  provisioner: "karpenter" | "eks-managed" | "aks-pool" | "self-managed";
+  nodes: number;
+  spotNodes: number;
+  monthly: number;
+  unallocated: number;
+  avgPacking: number;
+  instanceTypes: string[];
+  karpenter?: FinOpsKarpenter;
+}
+
 export interface FinOpsNode {
   name: string;
   group: string;
+  provisioner: string;
   role: string;
   instanceType: string;
   arch?: string;
@@ -986,6 +1010,7 @@ export interface FinOpsReport {
   namespaces: FinOpsNamespace[];
   workloads: FinOpsWorkload[];
   nodes: FinOpsNode[];
+  pools: FinOpsPool[];
   volumes: FinOpsVolume[];
   loadBalancers: FinOpsLB[];
   opportunities: FinOpsOpportunity[];

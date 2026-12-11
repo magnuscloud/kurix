@@ -341,18 +341,38 @@ func (r *run) consolidate(group string, ns []*nodeRec) {
 	saved := n - need
 	save := saved / n * price
 	pcpu, pmem := 100*reqC/(perC*n), 100*reqM/(perM*n)
+	action := "Reduce the node group's desired size (or let Cluster Autoscaler consolidate), after checking PodDisruptionBudgets and zone spread. Right-sizing requests first makes the cut larger and safer."
+	command := fmt.Sprintf("kubectl get nodes -l %s", groupSelector(ns[0], group))
+	extra := []string{}
+	title := "Fewer nodes would fit the workload"
+	if p := r.pools[group]; p != nil && p.Provisioner == ProvKarpenter {
+		command = "kubectl get nodepool " + group + " -o yaml"
+		k := p.Karpenter
+		switch {
+		case k != nil && k.Found && k.Blocked != "":
+			title = "NodePool is not consolidating"
+			action = fmt.Sprintf("Karpenter sizes NodePool %s itself, so there is no node count to lower. It will not repack today because %s. Set spec.disruption.consolidationPolicy to WhenEmptyOrUnderutilized (and relax the budget) so Karpenter replaces underused nodes with fewer or cheaper ones.", group, k.Blocked)
+			extra = append(extra, fmt.Sprintf("NodePool %s: consolidation policy %s, consolidateAfter %s%s.", group, dashIf(k.Policy), dashIf(k.ConsolidateAfter), budgetText(k)))
+		case k != nil && k.Found:
+			title = "NodePool is underused despite consolidation"
+			action = fmt.Sprintf("NodePool %s already allows consolidation (%s), yet its pods would fit on fewer nodes. Something is keeping the nodes: check PodDisruptionBudgets, karpenter.sh/do-not-disrupt annotations, topology spread or anti-affinity, and whether consolidateAfter (%s) is long. Right-sizing requests lets Karpenter pack tighter.", group, dashIf(k.Policy), dashIf(k.ConsolidateAfter))
+			extra = append(extra, fmt.Sprintf("NodePool %s: consolidation policy %s, consolidateAfter %s%s.", group, dashIf(k.Policy), dashIf(k.ConsolidateAfter), budgetText(k)))
+		default:
+			action = fmt.Sprintf("Karpenter sizes NodePool %s itself, so there is no node count to lower. Check its spec.disruption settings (consolidationPolicy WhenEmptyOrUnderutilized, budgets) and what blocks removal: PodDisruptionBudgets, karpenter.sh/do-not-disrupt, topology spread. Kurix could not read the NodePool object.", group)
+		}
+	}
 	r.add(Opportunity{
-		Type: TypeConsolidate, Title: "Fewer nodes would fit the workload",
-		Resource:       Resource{Kind: "NodeGroup", Name: group},
+		Type: TypeConsolidate, Title: title,
+		Resource:       Resource{Kind: r.poolKind(group), Name: group},
 		MonthlySavings: save, Risk: "Medium", Confidence: r.packConfidence(),
-		Message: fmt.Sprintf("Node group %s runs %d nodes, but its pods' requests would fit on %d at %.0f%% fill. Removing %d would save about %s a month.", group, len(ns), int(need), packTarget*100, int(saved), money(save)),
-		Evidence: []string{
+		Message: fmt.Sprintf("Node pool %s runs %d nodes, but its pods' requests would fit on %d at %.0f%% fill. Removing %d would save about %s a month.", group, len(ns), int(need), packTarget*100, int(saved), money(save)),
+		Evidence: append([]string{
 			fmt.Sprintf("Pods (without DaemonSets) request %s CPU and %.1f GiB across %d nodes: %.0f%% of CPU and %.0f%% of memory that is left after DaemonSets.", cores(reqC), reqM/gib, len(ns), pcpu, pmem),
 			fmt.Sprintf("Each node offers %s CPU and %.1f GiB after DaemonSet overhead of %s and %.1f GiB.", cores(perC), perM/gib, cores(ovC/n), ovM/n/gib),
 			fmt.Sprintf("Nodes needed at %.0f%% fill: %d, with a floor of 2 for availability. Node cost %s a month in this group.", packTarget*100, int(need), money(price)),
-		},
-		Action:  "Reduce the node group's desired size (or let Cluster Autoscaler / Karpenter consolidate), after checking PodDisruptionBudgets and zone spread. Right-sizing requests first makes the cut larger and safer.",
-		Command: fmt.Sprintf("kubectl get nodes -l %s", groupSelector(ns[0], group)),
+		}, extra...),
+		Action:  action,
+		Command: command,
 		Caveats: []string{
 			"Kurix does not check PodDisruptionBudgets, topology spread, affinity, taints or local storage when it counts nodes.",
 			"Effective requests are max(request, average usage).",
@@ -388,6 +408,11 @@ func (r *run) spot(group string, ns []*nodeRec) {
 			disc = 0.70
 		}
 	}
+	pool := r.pools[group]
+	karp := pool != nil && pool.Provisioner == ProvKarpenter
+	if karp && pool.Karpenter != nil && pool.Karpenter.Found && contains(pool.Karpenter.CapacityTypes, "spot") {
+		return // the NodePool already allows Spot; Karpenter picks it when it is cheaper
+	}
 	var eligible []*nodeRec
 	var save float64
 	for _, nr := range ns {
@@ -418,18 +443,29 @@ func (r *run) spot(group string, ns []*nodeRec) {
 	for _, e := range eligible {
 		names = append(names, e.Name)
 	}
+	action := "Add a Spot node group (several instance types, in more than one zone), move the replicated workloads to it, and keep a small On-Demand group for anything that cannot be interrupted."
+	ev := []string{
+		"Nodes: " + strings.Join(names, ", ") + ".",
+		"Every non-DaemonSet pod on them belongs to a Deployment with 2 or more replicas, mounts no PersistentVolumeClaim and uses no hostPath.",
+		fmt.Sprintf("Spot priced at %.0f%% below On-Demand (the default for %s; set your own under Pricing). Real Spot prices vary by instance type, zone and time.", disc*100, r.rep.Provider),
+	}
+	command := ""
+	if karp {
+		command = "kubectl get nodepool " + group + " -o yaml"
+		action = fmt.Sprintf("Add spot to NodePool %s: set the karpenter.sh/capacity-type requirement to [spot, on-demand]. Karpenter then uses Spot when it is available and falls back to On-Demand. Allow many instance types and zones, and keep PodDisruptionBudgets so interruptions are graceful.", group)
+		if pool.Karpenter != nil && pool.Karpenter.Found {
+			ev = append(ev, fmt.Sprintf("NodePool %s allows capacity types: %s.", group, dashIf(strings.Join(pool.Karpenter.CapacityTypes, ", "))))
+		}
+	}
 	r.add(Opportunity{
 		Type: TypeSpot, Title: "Run on Spot capacity",
-		Resource:       Resource{Kind: "NodeGroup", Name: group},
+		Resource:       Resource{Kind: r.poolKind(group), Name: group},
 		MonthlySavings: save, Risk: "Medium", Confidence: "Medium",
-		Message: fmt.Sprintf("%d On-Demand node(s) in %s only run stateless, replicated Deployments. Spot capacity costs about %.0f%% less, saving roughly %s a month.", len(eligible), group, disc*100, money(save)),
-		Evidence: []string{
-			"Nodes: " + strings.Join(names, ", ") + ".",
-			"Every non-DaemonSet pod on them belongs to a Deployment with 2 or more replicas, mounts no PersistentVolumeClaim and uses no hostPath.",
-			fmt.Sprintf("Spot priced at %.0f%% below On-Demand (the default for %s; set your own under Pricing). Real Spot prices vary by instance type, zone and time.", disc*100, r.rep.Provider),
-		},
-		Action:  "Add a Spot node group (several instance types, in more than one zone), move the replicated workloads to it, and keep a small On-Demand group for anything that cannot be interrupted.",
-		Caveats: []string{"Spot nodes can be reclaimed with two minutes' notice (AWS) or less (Azure). Workloads need graceful shutdown and PodDisruptionBudgets.", "Kurix does not check replica spread, so two replicas may sit on the same node."},
+		Message:  fmt.Sprintf("%d On-Demand node(s) in %s only run stateless, replicated Deployments. Spot capacity costs about %.0f%% less, saving roughly %s a month.", len(eligible), group, disc*100, money(save)),
+		Evidence: ev,
+		Action:   action,
+		Command:  command,
+		Caveats:  []string{"Spot nodes can be reclaimed with two minutes' notice (AWS) or less (Azure). Workloads need graceful shutdown and PodDisruptionBudgets.", "Kurix does not check replica spread, so two replicas may sit on the same node."},
 	})
 }
 
@@ -437,6 +473,11 @@ func (r *run) spot(group string, ns []*nodeRec) {
 func (r *run) graviton(group string, ns []*nodeRec) {
 	if r.rep.Provider != "aws" {
 		return
+	}
+	pool := r.pools[group]
+	karp := pool != nil && pool.Provisioner == ProvKarpenter
+	if karp && pool.Karpenter != nil && pool.Karpenter.Found && contains(pool.Karpenter.Archs, "arm64") {
+		return // the NodePool already allows Arm
 	}
 	var save float64
 	var count int
@@ -465,14 +506,51 @@ func (r *run) graviton(group string, ns []*nodeRec) {
 	}
 	r.add(Opportunity{
 		Type: TypeGraviton, Title: "Move to Graviton (Arm)",
-		Resource:       Resource{Kind: "NodeGroup", Name: group},
+		Resource:       Resource{Kind: r.poolKind(group), Name: group},
 		MonthlySavings: save, Risk: "High", Confidence: "Low",
 		Message: fmt.Sprintf("%d x86 node(s) in %s (%s) have a cheaper Graviton equivalent (%s), saving roughly %s a month.", count, group, from, to, money(save)),
 		Evidence: []string{
 			fmt.Sprintf("List prices: %s vs %s for the same size.", from, to),
 			"Kurix cannot see whether your container images are built for arm64.",
 		},
-		Action:  "Check that every image in the group has an arm64 variant (multi-arch manifest), test on a small Arm node group, then migrate.",
+		Action:  gravitonAction(karp, group),
+		Command: gravitonCommand(karp, group),
 		Caveats: []string{"Images and native dependencies must support arm64. Mixed-architecture clusters need node selectors or tolerations."},
 	})
+}
+
+func dashIf(s string) string {
+	if s == "" {
+		return "not set"
+	}
+	return s
+}
+
+func budgetText(k *KarpenterPool) string {
+	if len(k.Budgets) == 0 {
+		return ""
+	}
+	return "; budgets: " + strings.Join(k.Budgets, "; ")
+}
+
+func gravitonAction(karp bool, group string) string {
+	if karp {
+		return fmt.Sprintf("Check that every image has an arm64 variant (multi-arch manifest), then add arm64 to the kubernetes.io/arch requirement of NodePool %s (or create a separate Arm NodePool and move workloads over with a nodeSelector). Karpenter then picks the cheaper Arm instance types.", group)
+	}
+	return "Check that every image in the group has an arm64 variant (multi-arch manifest), test on a small Arm node group, then migrate."
+}
+
+func gravitonCommand(karp bool, group string) string {
+	if karp {
+		return "kubectl get nodepool " + group + " -o yaml"
+	}
+	return ""
+}
+
+// poolKind names what group is: a Karpenter NodePool or a node group.
+func (r *run) poolKind(group string) string {
+	if p := r.pools[group]; p != nil && p.Provisioner == ProvKarpenter {
+		return "NodePool"
+	}
+	return "NodeGroup"
 }

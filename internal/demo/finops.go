@@ -2,6 +2,7 @@ package demo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,20 +19,48 @@ import (
 	"github.com/magnuscloud/kurix/internal/inspect"
 )
 
-// spotNode makes a worker a Spot node in its own group.
-func spotNode(n *corev1.Node) *corev1.Node {
-	n.Labels["eks.amazonaws.com/nodegroup"] = "ng-spot"
-	n.Labels["eks.amazonaws.com/capacityType"] = "SPOT"
+// karpenterNode makes a worker a Karpenter-provisioned node of a NodePool.
+func karpenterNode(n *corev1.Node, pool, capacity string) *corev1.Node {
+	delete(n.Labels, "eks.amazonaws.com/nodegroup")
+	delete(n.Labels, "eks.amazonaws.com/capacityType")
+	n.Labels["karpenter.sh/nodepool"] = pool
+	n.Labels["karpenter.sh/capacity-type"] = capacity
+	n.Labels["karpenter.sh/registered"] = "true"
 	return n
 }
 
-// finopsNodes adds two more general-purpose workers, so the node group has
-// room to consolidate.
+// spotNode makes a worker a Spot node of the batch-spot NodePool.
+func spotNode(n *corev1.Node) *corev1.Node { return karpenterNode(n, "batch-spot", "spot") }
+
+// nodePools are the demo's Karpenter NodePool objects (what kubectl get
+// nodepool would show), for the FinOps advice.
+func nodePools(_ context.Context, name string) (map[string]any, error) {
+	req := func(key string, vals ...any) map[string]any {
+		return map[string]any{"key": key, "operator": "In", "values": vals}
+	}
+	switch name {
+	case "apps":
+		return map[string]any{"spec": map[string]any{
+			"disruption": map[string]any{"consolidationPolicy": "WhenEmpty", "consolidateAfter": "30m"},
+			"template":   map[string]any{"spec": map[string]any{"requirements": []any{req("karpenter.sh/capacity-type", "on-demand"), req("kubernetes.io/arch", "amd64")}}},
+			"limits":     map[string]any{"cpu": "64"},
+		}}, nil
+	case "batch-spot":
+		return map[string]any{"spec": map[string]any{
+			"disruption": map[string]any{"consolidationPolicy": "WhenEmptyOrUnderutilized", "consolidateAfter": "1m"},
+			"template":   map[string]any{"spec": map[string]any{"requirements": []any{req("karpenter.sh/capacity-type", "spot"), req("kubernetes.io/arch", "amd64")}}},
+		}}, nil
+	}
+	return nil, errors.New("not found")
+}
+
+// finopsNodes adds three workers provisioned by Karpenter's "apps"
+// NodePool, so the pool has room to consolidate.
 func finopsNodes(created metav1.Time) []runtime.Object {
 	var out []runtime.Object
-	for _, name := range []string{"ip-10-0-2-23", "ip-10-0-3-32"} {
-		n := node(name, "worker", true, created)
-		if name == "ip-10-0-3-32" {
+	for _, name := range []string{"ip-10-0-2-23", "ip-10-0-3-32", "ip-10-0-3-33"} {
+		n := karpenterNode(node(name, "worker", true, created), "apps", "on-demand")
+		if name != "ip-10-0-2-23" {
 			n.Labels["topology.kubernetes.io/zone"] = "us-east-1b"
 		}
 		out = append(out, n)
@@ -56,15 +85,15 @@ type fapp struct {
 }
 
 var finopsApps = []fapp{
-	{"shop-prod", "checkout-api", "Deployment", 3, []string{"ip-10-0-2-21", "ip-10-0-2-23", "ip-10-0-3-32"}, "", profile{"500m", "1Gi", 0.12, 0.19, 380, 450}},
+	{"shop-prod", "checkout-api", "Deployment", 3, []string{"ip-10-0-3-33", "ip-10-0-2-23", "ip-10-0-3-32"}, "", profile{"500m", "1Gi", 0.12, 0.19, 380, 450}},
 	{"shop-prod", "catalog-service", "Deployment", 2, []string{"ip-10-0-2-23", "ip-10-0-3-32"}, "", profile{"200m", "512Mi", 0.09, 0.13, 300, 360}},
 	{"shop-prod", "cart-cache", "Deployment", 2, []string{"ip-10-0-2-23", "ip-10-0-3-32"}, "", profile{"200m", "512Mi", 0.06, 0.09, 250, 300}},
 	{"shop-prod", "search-indexer", "StatefulSet", 1, []string{"ip-10-0-2-23"}, "search-index-data", profile{"800m", "3Gi", 0.60, 0.70, 2200, 2600}},
-	{"data", "etl-scheduler", "Deployment", 1, []string{"ip-10-0-2-21"}, "", profile{"200m", "3Gi", 0.025, 0.05, 900, 1100}},
+	{"data", "etl-scheduler", "Deployment", 1, []string{"ip-10-0-3-33"}, "", profile{"200m", "3Gi", 0.025, 0.05, 900, 1100}},
 	{"data", "metrics-aggregator", "Deployment", 2, []string{"ip-10-0-2-23", "ip-10-0-3-32"}, "", profile{"200m", "1Gi", 0.10, 0.15, 600, 700}},
 	{"data", "warehouse-db", "StatefulSet", 1, []string{"ip-10-0-2-23"}, "warehouse-db-data", profile{"500m", "4Gi", 0.38, 0.45, 3100, 3400}},
-	{"dev-sandbox", "legacy-report-viewer", "Deployment", 2, []string{"ip-10-0-2-21", "ip-10-0-3-32"}, "", profile{"150m", "512Mi", 0.002, 0.004, 90, 100}},
-	{"dev-sandbox", "demo-env-api", "Deployment", 1, []string{"ip-10-0-2-21"}, "", profile{"250m", "256Mi", 0.003, 0.005, 60, 70}},
+	{"dev-sandbox", "legacy-report-viewer", "Deployment", 2, []string{"ip-10-0-3-33", "ip-10-0-3-32"}, "", profile{"150m", "512Mi", 0.002, 0.004, 90, 100}},
+	{"dev-sandbox", "demo-env-api", "Deployment", 1, []string{"ip-10-0-3-33"}, "", profile{"250m", "256Mi", 0.003, 0.005, 60, 70}},
 }
 
 func tr(b bool) *bool { return &b }

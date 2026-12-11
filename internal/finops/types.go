@@ -38,6 +38,7 @@ type Report struct {
 	Namespaces    []NamespaceCost `json:"namespaces"`
 	Workloads     []WorkloadCost  `json:"workloads"`
 	Nodes         []NodeCost      `json:"nodes"`
+	Pools         []Pool          `json:"pools"`
 	Volumes       []VolumeCost    `json:"volumes"`
 	LoadBalancers []LBCost        `json:"loadBalancers"`
 	Opportunities []Opportunity   `json:"opportunities"`
@@ -129,6 +130,7 @@ type WorkloadCost struct {
 type NodeCost struct {
 	Name         string `json:"name"`
 	Group        string `json:"group"`
+	Provisioner  string `json:"provisioner"`
 	Role         string `json:"role"` // worker or control-plane
 	InstanceType string `json:"instanceType"`
 	Arch         string `json:"arch,omitempty"`

@@ -228,3 +228,41 @@ func TestLiveAWSFallsBack(t *testing.T) {
 		}
 	}
 }
+
+func TestKarpenterPools(t *testing.T) {
+	r := run(t, finops.Options{})
+	var apps, spot *finops.Pool
+	for i := range r.Pools {
+		switch r.Pools[i].Name {
+		case "apps":
+			apps = &r.Pools[i]
+		case "batch-spot":
+			spot = &r.Pools[i]
+		}
+	}
+	if apps == nil || spot == nil || apps.Provisioner != finops.ProvKarpenter {
+		t.Fatalf("pools = %+v", r.Pools)
+	}
+	if spot.SpotNodes != 1 || apps.Karpenter == nil || apps.Karpenter.Blocked == "" || apps.Karpenter.Policy != "WhenEmpty" {
+		t.Fatalf("NodePool not read: %+v %+v", spot, apps.Karpenter)
+	}
+	got := map[string]finops.Opportunity{}
+	for _, o := range r.Opportunities {
+		if o.Resource.Kind == "NodePool" && o.Resource.Name == "apps" {
+			got[o.Type] = o
+		}
+	}
+	c, ok := got[finops.TypeConsolidate]
+	if !ok || !strings.Contains(c.Action, "WhenEmptyOrUnderutilized") || strings.Contains(c.Action, "desired size") {
+		t.Fatalf("consolidation advice for Karpenter: %+v", c)
+	}
+	if s := got[finops.TypeSpot]; !strings.Contains(s.Action, "karpenter.sh/capacity-type") {
+		t.Fatalf("spot advice for Karpenter: %+v", s)
+	}
+	// The Spot pool already uses Spot and Arm is not suggested for it.
+	for _, o := range r.Opportunities {
+		if o.Resource.Name == "batch-spot" {
+			t.Fatalf("nothing to suggest for the Spot pool: %+v", o)
+		}
+	}
+}

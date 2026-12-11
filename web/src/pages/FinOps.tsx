@@ -17,7 +17,7 @@ import { Empty } from "../components/Page";
 import { ResourceLink } from "../components/ResourceLink";
 import { StatusBadge } from "../components/StatusBadge";
 import { saveFinopsSettings } from "../lib/api";
-import { cores, efficiencyTone, gib, overridesText, parseOverrides, pct, TYPE_LABEL, usd } from "../lib/finops";
+import { cores, efficiencyTone, gib, karpenterLine, overridesText, parseOverrides, pct, PROVISIONER_LABEL, TYPE_LABEL, usd } from "../lib/finops";
 import { matches } from "../lib/format";
 import type { FinOpsOpportunity, FinOpsReport } from "../lib/types";
 
@@ -459,20 +459,6 @@ function NamespaceDrill({ name }: { name: string }) {
 export function FinOpsNodes() {
   const state = useFinOps();
   const d = state.data;
-  const groups = useMemo(() => {
-    const m = new Map<string, { nodes: number; monthly: number; req: number; alloc: number; unalloc: number }>();
-    for (const n of d?.nodes ?? []) {
-      if (n.role === "control-plane") continue;
-      const g = m.get(n.group) ?? { nodes: 0, monthly: 0, req: 0, alloc: 0, unalloc: 0 };
-      g.nodes++;
-      g.monthly += n.monthly;
-      g.req += n.packingPct;
-      g.alloc += 1;
-      g.unalloc += n.unallocated;
-      m.set(n.group, g);
-    }
-    return [...m.entries()];
-  }, [d]);
   const [open, setOpen] = useState<string>();
   return (
     <FinOpsPage
@@ -483,8 +469,22 @@ export function FinOpsNodes() {
       {d && (
         <>
           <div className="stats">
-            {groups.map(([g, v]) => (
-              <Stat key={g} label={`Node group ${g}`} value={usd(v.monthly)} detail={`${v.nodes} node${v.nodes === 1 ? "" : "s"} · average packing ${Math.round(v.req / v.alloc)}% · ${usd(v.unalloc)} unallocated`} />
+            {d.pools.map((g) => (
+              <Stat
+                key={g.name}
+                label={`${PROVISIONER_LABEL[g.provisioner] ?? "Pool"} ${g.name}`}
+                value={usd(g.monthly)}
+                tone={g.karpenter?.blocked ? "tone-warning" : ""}
+                detail={
+                  <>
+                    {g.nodes} node{g.nodes === 1 ? "" : "s"}
+                    {g.spotNodes ? ` (${g.spotNodes} Spot)` : ""} · average packing {Math.round(g.avgPacking)}% · {usd(g.unallocated)} unallocated
+                    {g.provisioner === "karpenter" && <div>{karpenterLine(g.karpenter)}</div>}
+                    {g.karpenter?.blocked && <div>Not consolidating: {g.karpenter.blocked}.</div>}
+                    {g.instanceTypes.length > 0 && <div className="mono">{g.instanceTypes.join(", ")}</div>}
+                  </>
+                }
+              />
             ))}
           </div>
           <div className="card">
@@ -492,7 +492,7 @@ export function FinOpsNodes() {
               <thead>
                 <tr>
                   <th>Node</th>
-                  <th>Group</th>
+                  <th>Pool</th>
                   <th>Type</th>
                   <th>Capacity</th>
                   <th className="num">Per month</th>
@@ -511,7 +511,10 @@ export function FinOpsNodes() {
                         <ResourceLink kind="Node" name={n.name} />
                         {n.role === "control-plane" && <span className="muted small"> control plane</span>}
                       </td>
-                      <td className="mono">{n.group}</td>
+                      <td>
+                        <span className="mono">{n.group}</span>
+                        {n.provisioner === "karpenter" && <span className="muted small"> Karpenter</span>}
+                      </td>
                       <td className="mono">
                         {n.instanceType || "?"}
                         {n.estimated && <span className="muted" title="Price estimated"> ~</span>}
